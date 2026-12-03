@@ -1,0 +1,68 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits"
+  ],
+  "timezone": "UTC",
+  "schedule": [
+    "before 7am on monday"
+  ],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": [
+      "security",
+      "dependencies"
+    ]
+  },
+  "labels": [
+    "dependencies"
+  ],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "lockFileMaintenance": {
+    "enabled": false
+  },
+  "packageRules": [
+    {
+      "description": "Group npm updates into a single weekly PR",
+      "matchManagers": [
+        "npm"
+      ],
+      "groupName": "npm dependencies",
+      "groupSlug": "npm-deps"
+    },
+    {
+      "description": "Group GitHub Actions workflow updates into a single weekly PR",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "Group Docker base and multi-distro CI test images into a single weekly PR",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "debian",
+        "alpine",
+        "fedora",
+        "rockylinux",
+        "ubuntu",
+        "node",
+        "library/debian",
+        "library/alpine",
+        "library/fedora",
+        "library/rockylinux",
+        "library/ubuntu",
+        "library/node"
+      ],
+      "groupName": "Docker images (Linux distros & Node)",
+      "groupSlug": "docker-images"
+    }
+  ]
+}

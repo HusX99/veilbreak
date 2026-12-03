@@ -1,0 +1,130 @@
+name: Security
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-fs:
+    name: Trivy Filesystem Scan & CRITICAL CVE Gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem scan (SARIF)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          format: "sarif"
+          output: "trivy-fs.sarif"
+          severity: "CRITICAL,HIGH,MEDIUM"
+          ignore-unfixed: true
+
+      - name: Upload Trivy SARIF to GitHub Code Scanning
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: "trivy-fs.sarif"
+          category: "trivy-fs"
+
+      - name: Enforce Trivy hard CRITICAL CVE gate
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          format: "table"
+          severity: "CRITICAL"
+          exit-code: "1"
+          ignore-unfixed: true
+
+  gitleaks:
+    name: Gitleaks Secret Scan (v8.30.1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download, verify & run pinned gitleaks v8.30.1
+        run: |
+          set -euo pipefail
+          GITLEAKS_DIR="$(mktemp -d)"
+          trap 'rm -rf "$GITLEAKS_DIR"' EXIT
+          curl -fsSL -o "$GITLEAKS_DIR/gitleaks_8.30.1_linux_x64.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $GITLEAKS_DIR/gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c -
+          tar -xzf "$GITLEAKS_DIR/gitleaks_8.30.1_linux_x64.tar.gz" -C "$GITLEAKS_DIR" gitleaks
+          "$GITLEAKS_DIR/gitleaks" version
+          "$GITLEAKS_DIR/gitleaks" dir . --no-banner --redact
+
+  node-supply-chain:
+    name: Node.js Supply Chain & Tarball Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify zero runtime dependencies in package.json
+        run: |
+          set -euo pipefail
+          node -e '
+            const pkg = require("./package.json");
+            const fields = ["dependencies", "optionalDependencies", "peerDependencies"];
+            for (const field of fields) {
+              const entries = Object.keys(pkg[field] || {});
+              if (entries.length > 0) {
+                console.error(`ERROR: package.json MUST have zero ${field}, found:`, entries);
+                process.exit(1);
+              }
+            }
+            console.log("Verified zero runtime dependencies in package.json");
+          '
+
+      - name: Verify strict npm pack --dry-run allowlist
+        run: |
+          set -euo pipefail
+          npm pack --dry-run
+          npm pack --dry-run --json | node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(0, "utf8"));
+            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
+            const files = (data[0]?.files || []).map((f) => String(f.path || ""));
+            if (files.length === 0) {
+              console.error("ERROR: npm pack produced zero files");
+              process.exit(1);
+            }
+            const bad = files.filter((p) => !allowRe.test(p));
+            if (bad.length > 0) {
+              console.error("ERROR: Disallowed file(s) leaked into npm tarball:", bad);
+              process.exit(1);
+            }
+            console.log(`Strict npm tarball allowlist verified (${files.length} files, 0 leaks)`);
+          '
+
+      - name: Run npm audit --omit=dev (lockfile-safe for zero-dep repo)
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+            npm audit --omit=dev
+          else
+            TMP_AUDIT="$(mktemp -d)"
+            trap 'rm -rf "$TMP_AUDIT"' EXIT
+            cp package.json "$TMP_AUDIT/package.json"
+            (
+              cd "$TMP_AUDIT"
+              npm install --package-lock-only --ignore-scripts --omit=dev --offline >/dev/null
+              npm audit --omit=dev --offline
+            )
+          fi

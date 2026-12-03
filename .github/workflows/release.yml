@@ -1,0 +1,722 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Verify Suite & Strict TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify git tag and packaging manifest match package.json version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="$(node -p 'require("./package.json").version')"
+          PKG_VER="v${VER}"
+          if [ "$REF_TYPE" = "tag" ] && [ "$TAG_NAME" != "$PKG_VER" ]; then
+            echo "ERROR: Tag '$TAG_NAME' does not match package.json version '$PKG_VER'" >&2
+            exit 1
+          fi
+          grep -Eq "^version:[[:space:]]*\"?${VER}\"?$" packaging/nfpm.yaml
+
+      - name: Install TypeScript for strict declaration verification
+        run: npm install --no-save typescript @types/node
+
+      - name: Run full test suite with mandatory TypeScript consumer checks
+        env:
+          CI_REQUIRE_TSC: "1"
+        run: |
+          CG_ROOT="/sys/fs/cgroup/veilbreak_rel_$$"
+          sudo mkdir -p "$CG_ROOT/runner"
+          sudo chown -R "$(id -u):$(id -g)" "$CG_ROOT"
+          echo $$ | sudo tee "$CG_ROOT/runner/cgroup.procs" >/dev/null
+          node -e 'require("./benchmarks/run_live_benchmark.js").assertLinuxContainmentReady()'
+          npm test
+
+  build:
+    name: Build Standalone Bundles, npm Tarball, Linux Packages & CycloneDX SBOM
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build release artifacts, npm tarball, and .deb/.rpm/.apk via nFPM v2.49.0
+        run: |
+          set -euo pipefail
+          npm run build:release
+          ./dist/veilbreak-cli.cjs --help >/dev/null
+
+          npm pack --dry-run --json | node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(0, "utf8"));
+            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
+            const files = (data[0]?.files || []).map((f) => String(f.path || ""));
+            const bad = files.filter((p) => !allowRe.test(p));
+            if (files.length === 0 || bad.length > 0) {
+              console.error("ERROR: Invalid npm tarball contents:", bad);
+              process.exit(1);
+            }
+          '
+
+          VER="$(node -p 'require("./package.json").version')"
+          TARBALL="$(npm pack --quiet)"
+          EXPECTED_TGZ="veilbreak-${VER}.tgz"
+          if [ "$TARBALL" != "$EXPECTED_TGZ" ] || [ ! -f "$EXPECTED_TGZ" ]; then
+            echo "ERROR: Expected tarball '$EXPECTED_TGZ', got '$TARBALL'" >&2
+            exit 1
+          fi
+          mv "$EXPECTED_TGZ" "dist/$EXPECTED_TGZ"
+
+          # Download & verify pinned nFPM v2.49.0
+          NFPM_DIR="$(mktemp -d)"
+          trap 'rm -rf "$NFPM_DIR"' EXIT
+          curl -fsSL -o "$NFPM_DIR/nfpm_2.49.0_Linux_x86_64.tar.gz" \
+            "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz"
+          echo "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7  $NFPM_DIR/nfpm_2.49.0_Linux_x86_64.tar.gz" | sha256sum -c -
+          tar -xzf "$NFPM_DIR/nfpm_2.49.0_Linux_x86_64.tar.gz" -C "$NFPM_DIR" nfpm
+
+          "$NFPM_DIR/nfpm" package -f packaging/nfpm.yaml -p deb -t dist/
+          "$NFPM_DIR/nfpm" package -f packaging/nfpm.yaml -p rpm -t dist/
+          "$NFPM_DIR/nfpm" package -f packaging/nfpm.yaml -p apk -t dist/
+
+      - name: Generate CycloneDX SBOM via Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          skip-dirs: "dist"
+          format: "cyclonedx"
+          output: "dist/veilbreak-sbom.cdx.json"
+
+      - name: Validate CycloneDX SBOM and generate unified SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const sbom = JSON.parse(fs.readFileSync("dist/veilbreak-sbom.cdx.json", "utf8"));
+            if (sbom.bomFormat !== "CycloneDX" || !sbom.specVersion) {
+              console.error("ERROR: Invalid CycloneDX SBOM:", sbom.bomFormat, sbom.specVersion);
+              process.exit(1);
+            }
+            console.log(`Verified CycloneDX ${sbom.specVersion} SBOM (${(sbom.components || []).length} components)`);
+          '
+
+          VER="$(node -p 'require("./package.json").version')"
+          EXPECTED_TGZ="veilbreak-${VER}.tgz"
+          (
+            cd dist
+            sha256sum \
+              veilbreak-cli.cjs \
+              veilbreak-gate.js \
+              veilbreak-gate.balanced.js \
+              SRI.txt \
+              veilbreak-sbom.cdx.json \
+              "$EXPECTED_TGZ" \
+              veilbreak_*.deb \
+              veilbreak-*.rpm \
+              veilbreak_*.apk \
+              > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Upload workflow release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: veilbreak-release-bundle
+          path: |
+            dist/veilbreak-cli.cjs
+            dist/veilbreak-gate.js
+            dist/veilbreak-gate.balanced.js
+            dist/SRI.txt
+            dist/veilbreak-sbom.cdx.json
+            dist/SHA256SUMS.txt
+            dist/*.tgz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.apk
+          if-no-files-found: error
+
+  verify-packages:
+    name: Smoke-Test ${{ matrix.distro }} Package
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: Debian 13 (.deb)
+            image: debian:13-slim
+            install_cmd: "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y --no-install-recommends /pkg/veilbreak_*.deb"
+          - distro: Fedora 42 (.rpm)
+            image: fedora:42
+            install_cmd: "dnf install -y /pkg/veilbreak-*.rpm"
+          - distro: Alpine 3.21 (.apk)
+            image: alpine:3.21
+            install_cmd: "apk add --no-cache --allow-untrusted /pkg/veilbreak_*.apk"
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: veilbreak-release-bundle
+          path: dist
+
+      - name: Verify package installation and CLI inside ${{ matrix.image }}
+        env:
+          DOCKER_IMAGE: ${{ matrix.image }}
+          INSTALL_CMD: ${{ matrix.install_cmd }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/dist:/pkg:ro" -e INSTALL_CMD="$INSTALL_CMD" "$DOCKER_IMAGE" sh -lc '
+            set -eu
+            eval "$INSTALL_CMD"
+            node -v
+            test -x /usr/bin/veilbreak
+            test -f /usr/share/veilbreak/veilbreak-gate.js
+            test -f /usr/share/veilbreak/SRI.txt
+            veilbreak --help | grep -q "VeilBreak v"
+            veilbreak explain "block stealth browsers on http://localhost:3000" --json | node -e "
+              const fs = require(\"node:fs\");
+              const p = JSON.parse(fs.readFileSync(0, \"utf8\"));
+              if (!p.ok || p.intent !== \"protect\") process.exit(1);
+            "
+          '
+
+  publish-oci:
+    name: Build, Trivy-Scan & Publish Multi-Arch OCI Image (GHCR)
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve package version and build timestamp
+        id: pkg
+        run: |
+          set -euo pipefail
+          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU for multi-arch builds
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Extract Docker metadata (GHCR tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/husx99/veilbreak
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+
+      - name: Build local Docker image (linux/amd64) for smoke test & pre-push Trivy scan
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: veilbreak-scan:local
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.pkg.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.pkg.outputs.created }}
+
+      - name: Smoke-test local Docker image (non-root CLI, explain & assets)
+        run: |
+          set -euo pipefail
+          docker run --rm veilbreak-scan:local --help | grep -q "VeilBreak v"
+          docker run --rm veilbreak-scan:local explain "block stealth browsers on http://localhost:3000" --json | node -e '
+            const fs = require("node:fs");
+            const plan = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (!plan.ok || plan.intent !== "protect" || plan.options?.target !== "http://localhost:3000") {
+              console.error("Unexpected container explain output:", plan);
+              process.exit(1);
+            }
+          '
+          docker run --rm --entrypoint /bin/sh veilbreak-scan:local -ec '
+            test "$(id -u)" -ne 0
+            test -r /usr/share/veilbreak/veilbreak-gate.js
+            test -r /usr/share/veilbreak/veilbreak-gate.balanced.js
+            test -r /usr/share/veilbreak/SRI.txt
+            test -r /usr/share/licenses/veilbreak/LICENSE
+          '
+
+      - name: Scan local Docker image with Trivy BEFORE push (CRITICAL CVE gate)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "image"
+          image-ref: "veilbreak-scan:local"
+          format: "table"
+          severity: "CRITICAL"
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch OCI image to GHCR
+        id: build-push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.pkg.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.pkg.outputs.created }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attest SLSA build provenance for OCI image digest
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/husx99/veilbreak
+          subject-digest: ${{ steps.build-push.outputs.digest }}
+          push-to-registry: true
+
+  release:
+    name: Sign, Attest & Publish GitHub Release
+    needs: [build, verify-packages]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: veilbreak-release-bundle
+          path: dist
+
+      - name: Re-verify SHA256SUMS.txt before signing and publishing
+        run: (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Install Cosign for keyless OIDC signing
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Sign SHA256SUMS.txt with keyless OIDC Cosign
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle dist/SHA256SUMS.txt.sigstore.json dist/SHA256SUMS.txt
+          test -s dist/SHA256SUMS.txt.sigstore.json
+
+      - name: Attest SLSA build provenance for all release artifacts
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/veilbreak-cli.cjs
+            dist/veilbreak-gate.js
+            dist/veilbreak-gate.balanced.js
+            dist/SRI.txt
+            dist/veilbreak-sbom.cdx.json
+            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sigstore.json
+            dist/*.tgz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/veilbreak-cli.cjs
+            dist/veilbreak-gate.js
+            dist/veilbreak-gate.balanced.js
+            dist/SRI.txt
+            dist/veilbreak-sbom.cdx.json
+            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sigstore.json
+            dist/*.tgz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.apk
+
+  sync-taps:
+    name: Sync Homebrew Tap & Scoop Bucket
+    needs: [build, release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: veilbreak-release-bundle
+          path: dist
+
+      - name: Sync HusX99/homebrew-tap & HusX99/scoop-bucket
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAP_GITHUB_TOKEN:-}" ]; then
+            echo "TAP_GITHUB_TOKEN is not configured; skipping Homebrew tap & Scoop bucket sync."
+            exit 0
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          ASKPASS="$WORK_DIR/git-askpass.sh"
+          cat <<'EOF' > "$ASKPASS"
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "x-access-token" ;;
+            *Password*) printf '%s\n' "$TAP_GITHUB_TOKEN" ;;
+            *) printf '\n' ;;
+          esac
+          EOF
+          chmod 0700 "$ASKPASS"
+          export GIT_ASKPASS="$ASKPASS"
+          export GIT_TERMINAL_PROMPT=0
+
+          VER="$(node -p 'require("./package.json").version')"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const outDir = process.argv[1];
+            const ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const sums = Object.create(null);
+            for (const line of fs.readFileSync("dist/SHA256SUMS.txt", "utf8").trim().split(/\r?\n/)) {
+              const [hash, file] = line.trim().split(/\s+/);
+              if (/^[0-9a-f]{64}$/.test(hash) && file) sums[file] = hash;
+            }
+            const req = ["veilbreak-cli.cjs", "veilbreak-gate.js", "veilbreak-gate.balanced.js", "SRI.txt"];
+            for (const f of req) {
+              if (!sums[f]) {
+                console.error("Missing SHA-256 entry for", f);
+                process.exit(1);
+              }
+            }
+
+            const baseUrl = `https://github.com/HusX99/veilbreak/releases/download/v${ver}`;
+            const formula = [
+              "# Homebrew Tap formula for HusX99/homebrew-tap (macOS & Linux)",
+              `# Deterministic asset checksums match ${baseUrl}/SHA256SUMS.txt`,
+              "class Veilbreak < Formula",
+              "  desc \"Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate\"",
+              "  homepage \"https://github.com/HusX99/veilbreak\"",
+              `  url "${baseUrl}/veilbreak-cli.cjs"`,
+              `  version "${ver}"`,
+              `  sha256 "${sums["veilbreak-cli.cjs"]}"`,
+              "  license \"MIT\"",
+              "",
+              "  depends_on \"node\"",
+              "",
+              "  resource \"gate_strict\" do",
+              `    url "${baseUrl}/veilbreak-gate.js"`,
+              `    sha256 "${sums["veilbreak-gate.js"]}"`,
+              "  end",
+              "",
+              "  resource \"gate_balanced\" do",
+              `    url "${baseUrl}/veilbreak-gate.balanced.js"`,
+              `    sha256 "${sums["veilbreak-gate.balanced.js"]}"`,
+              "  end",
+              "",
+              "  resource \"sri\" do",
+              `    url "${baseUrl}/SRI.txt"`,
+              `    sha256 "${sums["SRI.txt"]}"`,
+              "  end",
+              "",
+              "  def install",
+              "    libexec.install \"veilbreak-cli.cjs\"",
+              "    chmod 0755, libexec/\"veilbreak-cli.cjs\"",
+              "",
+              "    (bin/\"veilbreak\").write <<~SH",
+              "      #!/bin/sh",
+              "      exec \"#{Formula[\"node\"].opt_bin}/node\" \"#{libexec}/veilbreak-cli.cjs\" \"$@\"",
+              "    SH",
+              "    chmod 0755, bin/\"veilbreak\"",
+              "",
+              "    resource(\"gate_strict\").stage { pkgshare.install \"veilbreak-gate.js\" }",
+              "    resource(\"gate_balanced\").stage { pkgshare.install \"veilbreak-gate.balanced.js\" }",
+              "    resource(\"sri\").stage { pkgshare.install \"SRI.txt\" }",
+              "  end",
+              "",
+              "  test do",
+              "    assert_match \"VeilBreak v#{version}\", shell_output(\"#{bin}/veilbreak --help\")",
+              "    plan = shell_output(\"#{bin}/veilbreak explain '\''block stealth browsers on http://localhost:3000'\'' --json\")",
+              "    assert_match '\''\"intent\":'\'', plan",
+              "    assert_predicate pkgshare/\"veilbreak-gate.js\", :exist?",
+              "    assert_predicate pkgshare/\"veilbreak-gate.balanced.js\", :exist?",
+              "    assert_predicate pkgshare/\"SRI.txt\", :exist?",
+              "  end",
+              "end",
+              "",
+            ].join("\n");
+            fs.writeFileSync(path.join(outDir, "veilbreak.rb"), formula, "utf8");
+
+            const scoop = JSON.parse(fs.readFileSync("packaging/scoop/veilbreak.json", "utf8"));
+            scoop.version = ver;
+            scoop.url = req.map((f) => `${baseUrl}/${f}`);
+            scoop.hash = req.map((f) => sums[f]);
+            fs.writeFileSync(path.join(outDir, "veilbreak.json"), `${JSON.stringify(scoop, null, 2)}\n`, "utf8");
+          ' "$WORK_DIR"
+
+          sync_repo() {
+            local repo_slug="$1"
+            local dst_rel="$2"
+            local src_file="$3"
+            local clone_dir="$WORK_DIR/$(basename "$repo_slug")"
+            git clone --depth 1 "https://github.com/${repo_slug}.git" "$clone_dir"
+            mkdir -p "$clone_dir/$(dirname "$dst_rel")"
+            cp "$src_file" "$clone_dir/$dst_rel"
+            (
+              cd "$clone_dir"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add "$dst_rel"
+              if git diff --cached --quiet; then
+                echo "${repo_slug}: ${dst_rel} already up to date for v${VER}"
+              else
+                git commit -m "chore(veilbreak): update to v${VER}"
+                git push origin HEAD
+              fi
+            )
+          }
+
+          sync_repo "HusX99/homebrew-tap" "Formula/veilbreak.rb" "$WORK_DIR/veilbreak.rb"
+          sync_repo "HusX99/scoop-bucket" "bucket/veilbreak.json" "$WORK_DIR/veilbreak.json"
+
+  publish-aur:
+    name: Publish Arch Linux AUR (veilbreak-bin)
+    needs: [build, release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: veilbreak-release-bundle
+          path: dist
+
+      - name: Sync PKGBUILD & .SRCINFO to aur.archlinux.org/veilbreak-bin.git
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
+            echo "AUR_SSH_PRIVATE_KEY is not configured; skipping AUR publish."
+            exit 0
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+          SSH_DIR="$WORK_DIR/ssh"
+          mkdir -p "$SSH_DIR"
+          chmod 0700 "$SSH_DIR"
+
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$SSH_DIR/id_aur"
+          chmod 0600 "$SSH_DIR/id_aur"
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org > "$SSH_DIR/known_hosts" 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $SSH_DIR/id_aur -o IdentitiesOnly=yes -o UserKnownHostsFile=$SSH_DIR/known_hosts -o StrictHostKeyChecking=yes"
+
+          VER="$(node -p 'require("./package.json").version')"
+          AUR_DIR="$WORK_DIR/veilbreak-bin"
+          git clone "ssh://aur@aur.archlinux.org/veilbreak-bin.git" "$AUR_DIR"
+
+          node -e '
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const aurDir = process.argv[1];
+            const ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const sums = Object.create(null);
+            for (const line of fs.readFileSync("dist/SHA256SUMS.txt", "utf8").trim().split(/\r?\n/)) {
+              const [hash, file] = line.trim().split(/\s+/);
+              if (/^[0-9a-f]{64}$/.test(hash) && file) sums[file] = hash;
+            }
+            const fileSha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+            const sCli = sums["veilbreak-cli.cjs"];
+            const sGate = sums["veilbreak-gate.js"];
+            const sBal = sums["veilbreak-gate.balanced.js"];
+            const sSri = sums["SRI.txt"];
+            const sLic = fileSha("LICENSE");
+            const sReadme = fileSha("README.md");
+            if (!sCli || !sGate || !sBal || !sSri) {
+              console.error("Missing release asset hashes in dist/SHA256SUMS.txt");
+              process.exit(1);
+            }
+
+            const pkgbuild = [
+              "# Maintainer: Houssem eddine Benazzi <husx99@users.noreply.github.com>",
+              "# Arch Linux AUR binary package — deterministic asset checksums match GitHub Release SHA256SUMS.txt",
+              "pkgname=veilbreak-bin",
+              `pkgver=${ver}`,
+              "pkgrel=1",
+              "pkgdesc=\"Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate\"",
+              "arch=('\''any'\'')",
+              "url=\"https://github.com/HusX99/veilbreak\"",
+              "license=('\''MIT'\'')",
+              "depends=('\''nodejs>=20'\'')",
+              "provides=('\''veilbreak'\'')",
+              "conflicts=('\''veilbreak'\'')",
+              "_release_url=\"https://github.com/HusX99/veilbreak/releases/download/v${pkgver}\"",
+              "source=(",
+              "  \"veilbreak-cli-${pkgver}.cjs::${_release_url}/veilbreak-cli.cjs\"",
+              "  \"veilbreak-gate-${pkgver}.js::${_release_url}/veilbreak-gate.js\"",
+              "  \"veilbreak-gate.balanced-${pkgver}.js::${_release_url}/veilbreak-gate.balanced.js\"",
+              "  \"SRI-${pkgver}.txt::${_release_url}/SRI.txt\"",
+              "  \"LICENSE-${pkgver}::https://raw.githubusercontent.com/HusX99/veilbreak/v${pkgver}/LICENSE\"",
+              "  \"README-${pkgver}.md::https://raw.githubusercontent.com/HusX99/veilbreak/v${pkgver}/README.md\"",
+              ")",
+              "noextract=(",
+              "  \"veilbreak-cli-${pkgver}.cjs\"",
+              "  \"veilbreak-gate-${pkgver}.js\"",
+              "  \"veilbreak-gate.balanced-${pkgver}.js\"",
+              "  \"SRI-${pkgver}.txt\"",
+              "  \"LICENSE-${pkgver}\"",
+              "  \"README-${pkgver}.md\"",
+              ")",
+              `# Verified against https://github.com/HusX99/veilbreak/releases/download/v${ver}/SHA256SUMS.txt`,
+              "sha256sums=(",
+              `  '\''${sCli}'\''`,
+              `  '\''${sGate}'\''`,
+              `  '\''${sBal}'\''`,
+              `  '\''${sSri}'\''`,
+              `  '\''${sLic}'\''`,
+              `  '\''${sReadme}'\''`,
+              ")",
+              "",
+              "package() {",
+              "  install -Dm755 \"${srcdir}/veilbreak-cli-${pkgver}.cjs\" \"${pkgdir}/usr/bin/veilbreak\"",
+              "  install -Dm644 \"${srcdir}/veilbreak-gate-${pkgver}.js\" \"${pkgdir}/usr/share/veilbreak/veilbreak-gate.js\"",
+              "  install -Dm644 \"${srcdir}/veilbreak-gate.balanced-${pkgver}.js\" \"${pkgdir}/usr/share/veilbreak/veilbreak-gate.balanced.js\"",
+              "  install -Dm644 \"${srcdir}/SRI-${pkgver}.txt\" \"${pkgdir}/usr/share/veilbreak/SRI.txt\"",
+              "  install -Dm644 \"${srcdir}/LICENSE-${pkgver}\" \"${pkgdir}/usr/share/licenses/${pkgname}/LICENSE\"",
+              "  install -Dm644 \"${srcdir}/README-${pkgver}.md\" \"${pkgdir}/usr/share/doc/veilbreak/README.md\"",
+              "}",
+              "",
+            ].join("\n");
+
+            const relUrl = `https://github.com/HusX99/veilbreak/releases/download/v${ver}`;
+            const rawUrl = `https://raw.githubusercontent.com/HusX99/veilbreak/v${ver}`;
+            const srcinfo = [
+              "pkgbase = veilbreak-bin",
+              "\tpkgdesc = Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate",
+              `\tpkgver = ${ver}`,
+              "\tpkgrel = 1",
+              "\turl = https://github.com/HusX99/veilbreak",
+              "\tarch = any",
+              "\tlicense = MIT",
+              "\tdepends = nodejs>=20",
+              "\tprovides = veilbreak",
+              "\tconflicts = veilbreak",
+              `\tnoextract = veilbreak-cli-${ver}.cjs`,
+              `\tnoextract = veilbreak-gate-${ver}.js`,
+              `\tnoextract = veilbreak-gate.balanced-${ver}.js`,
+              `\tnoextract = SRI-${ver}.txt`,
+              `\tnoextract = LICENSE-${ver}`,
+              `\tnoextract = README-${ver}.md`,
+              `\tsource = veilbreak-cli-${ver}.cjs::${relUrl}/veilbreak-cli.cjs`,
+              `\tsource = veilbreak-gate-${ver}.js::${relUrl}/veilbreak-gate.js`,
+              `\tsource = veilbreak-gate.balanced-${ver}.js::${relUrl}/veilbreak-gate.balanced.js`,
+              `\tsource = SRI-${ver}.txt::${relUrl}/SRI.txt`,
+              `\tsource = LICENSE-${ver}::${rawUrl}/LICENSE`,
+              `\tsource = README-${ver}.md::${rawUrl}/README.md`,
+              `\tsha256sums = ${sCli}`,
+              `\tsha256sums = ${sGate}`,
+              `\tsha256sums = ${sBal}`,
+              `\tsha256sums = ${sSri}`,
+              `\tsha256sums = ${sLic}`,
+              `\tsha256sums = ${sReadme}`,
+              "",
+              "pkgname = veilbreak-bin",
+              "",
+            ].join("\n");
+
+            fs.writeFileSync(path.join(aurDir, "PKGBUILD"), pkgbuild, "utf8");
+            fs.writeFileSync(path.join(aurDir, ".SRCINFO"), srcinfo, "utf8");
+          ' "$AUR_DIR"
+
+          (
+            cd "$AUR_DIR"
+            git config user.name "Houssem eddine Benazzi"
+            git config user.email "husx99@users.noreply.github.com"
+            git add PKGBUILD .SRCINFO
+            if git diff --cached --quiet; then
+              echo "AUR veilbreak-bin already up to date for v${VER}"
+            else
+              git commit -m "chore(veilbreak-bin): update to v${VER}"
+              git push origin HEAD:master
+            fi
+          )
+
+  publish-npm:
+    name: Publish to npm (OIDC Trusted Publishing)
+    needs: [build, release]
+    if: startsWith(github.ref, 'refs/tags/v') && vars.NPM_TRUSTED_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify strict npm tarball allowlist and publish with OIDC provenance
+        run: |
+          set -euo pipefail
+          npm --version
+          npm pack --dry-run --json | node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(0, "utf8"));
+            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
+            const files = (data[0]?.files || []).map((f) => String(f.path || ""));
+            const bad = files.filter((p) => !allowRe.test(p));
+            if (files.length === 0 || bad.length > 0) {
+              console.error("ERROR: Invalid npm tarball contents:", bad);
+              process.exit(1);
+            }
+          '
+          npm publish --provenance --access public

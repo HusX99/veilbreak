@@ -1,0 +1,48 @@
+{
+  "version": "2.2.0",
+  "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate",
+  "homepage": "https://github.com/HusX99/veilbreak",
+  "license": "MIT",
+  "depends": "nodejs-lts",
+  "url": [
+    "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/veilbreak-cli.cjs",
+    "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/veilbreak-gate.js",
+    "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/veilbreak-gate.balanced.js",
+    "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/SRI.txt"
+  ],
+  "hash": [
+    "bf79e672bed00b09d56aa629e8308bdcb90b951602b01165b3d0a51cdf34ed09",
+    "70eb60d68a9a817e379292d240133a4abd2f06381f192391caef312742bd51bf",
+    "28936b16a383bc1b19d33b23f48d4ce9f2a79fb1ee3641bf907ea621bed32750",
+    "adaea2dc399763f6fe1852b47c1509369bf0ea97cd80f4a3f244f85bf2dd2ed1"
+  ],
+  "pre_install": [
+    "Set-Content -Path \"$dir\\veilbreak.cmd\" -Value '@echo off', 'node \"%~dp0veilbreak-cli.cjs\" %*' -Encoding ASCII"
+  ],
+  "bin": [
+    [
+      "veilbreak.cmd",
+      "veilbreak"
+    ]
+  ],
+  "notes": [
+    "Standalone browser gate bundles and SHA-384 SRI digests are installed alongside veilbreak-cli.cjs in:",
+    "  $dir\\veilbreak-gate.js",
+    "  $dir\\veilbreak-gate.balanced.js",
+    "  $dir\\SRI.txt"
+  ],
+  "checkver": {
+    "github": "https://github.com/HusX99/veilbreak"
+  },
+  "autoupdate": {
+    "url": [
+      "https://github.com/HusX99/veilbreak/releases/download/v$version/veilbreak-cli.cjs",
+      "https://github.com/HusX99/veilbreak/releases/download/v$version/veilbreak-gate.js",
+      "https://github.com/HusX99/veilbreak/releases/download/v$version/veilbreak-gate.balanced.js",
+      "https://github.com/HusX99/veilbreak/releases/download/v$version/SRI.txt"
+    ],
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
+}

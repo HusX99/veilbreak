@@ -1,0 +1,15 @@
+title = "VeilBreak gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic middleware HMAC secret fixtures in test/veilbreak.test.js"
+regexTarget = "secret"
+regexes = [
+  '''^pass28-test-secret-strict-0123456789$''',
+  '''^pass42-handoff-mw-secret-32bytes$''',
+  '''^pass42-handoff-strict-secret-32b$''',
+  '''^pass42-handoff-px-secret-32bytes$''',
+  '''^pass43-mw-handoff-secret-32bytes$''',
+]
