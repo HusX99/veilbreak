@@ -1,7 +1,7 @@
 {
   "name": "veilbreak",
   "version": "2.2.0",
-  "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate — 15 cross-engine invariants, active CDP fingerprinting, interaction kinematics, SRI, adjustable security presets, middleware, and Python verifier",
+  "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate — 15 cross-engine invariants, active CDP fingerprinting, interaction kinematics, SRI, adjustable security presets, and middleware",
   "main": "src/index.js",
   "types": "src/index.d.ts",
   "exports": {
@@ -34,9 +34,6 @@
   "files": [
     "src/",
     "bin/",
-    "python/",
-    "!python/__pycache__/**",
-    "!**/*.pyc",
     "docs/",
     "assets/",
     "LICENSE",
@@ -47,16 +44,17 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/HUSMUS9999/veilbreak.git"
+    "url": "https://github.com/HusX99/veilbreak.git"
   },
-  "homepage": "https://github.com/HUSMUS9999/veilbreak#readme",
+  "homepage": "https://github.com/HusX99/veilbreak#readme",
   "bugs": {
-    "url": "https://github.com/HUSMUS9999/veilbreak/issues"
+    "url": "https://github.com/HusX99/veilbreak/issues"
   },
   "scripts": {
     "test": "node --test test/veilbreak.test.js",
     "demo": "node bin/veilbreak.js demo",
-    "bench": "python3 benchmarks/run_live_benchmark.py"
+    "bench": "node benchmarks/run_live_benchmark.js",
+    "build:release": "node scripts/build-release.js"
   },
   "engines": {
     "node": ">=20.0.0"

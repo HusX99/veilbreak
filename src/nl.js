@@ -32,19 +32,52 @@ function detectMode(low) {
   if (explicitMonitor || plainMonitor) return "monitor";
   if (/\b(paranoid|maximum|max security|lockdown)\b/.test(low)) return "paranoid";
   if (/\b(brave|librewolf|privacy browsers?|balanced|gentle|relaxed)\b/.test(low)) return "balanced";
-  const offPattern = /\b(mode[\s=]+off|(?:turn off|disable)\s+(?:veilbreak|protection|blocking|shield|gate))\b/g;
-  const strippedOff = strippedNegated.replace(offPattern, "");
-  if (offPattern.test(low) && !/\b(block|protect|shield)\b/.test(strippedOff)) {
+  const negatedOff =
+    /\b(?:don'?t|do not|not|never|without)\s+(?:ever\s+)?(?:(?:set|use|put)\s+)?(?:mode[\s=]+off|turn(?:ing)?\s+off|disabl(?:e|ing))\b/.test(
+      low
+    );
+  const offPattern = /\b(mode[\s=]+off|(?:turn off|disable)\s+(?:the\s+)?(?:veilbreak|protection|blocking|shield|gate))\b/;
+  const strippedOff = strippedNegated.replace(
+    /\b(mode[\s=]+off|(?:turn off|disable)\s+(?:the\s+)?(?:veilbreak|protection|blocking|shield|gate))\b/g,
+    ""
+  );
+  if (!negatedOff && offPattern.test(low) && !/\b(block|protect|shield)\b/.test(strippedOff)) {
     return "off";
   }
   return "strict";
 }
 
 function stripTrailingPunct(str, includeColon = true) {
+  let openBr = 0;
+  let closeBr = 0;
+  let openPar = 0;
+  let closePar = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (c === "[") openBr++;
+    else if (c === "]") closeBr++;
+    else if (c === "(") openPar++;
+    else if (c === ")") closePar++;
+  }
   let end = str.length;
   while (end > 0) {
     const ch = str[end - 1];
-    if (ch === "." || ch === "," || ch === ";" || ch === "!" || ch === "?" || ch === ")" || ch === "]" || (includeColon && ch === ":")) {
+    if (ch === "]") {
+      if (closeBr <= openBr) break;
+      closeBr--;
+      end--;
+    } else if (ch === ")") {
+      if (closePar <= openPar) break;
+      closePar--;
+      end--;
+    } else if (
+      ch === "." ||
+      ch === "," ||
+      ch === ";" ||
+      ch === "!" ||
+      ch === "?" ||
+      (includeColon && ch === ":")
+    ) {
       end--;
     } else {
       break;
@@ -64,9 +97,11 @@ function compileNaturalLanguage(sentence) {
   const explicitPortMatch = input.match(/\bport\s*[:=]?\s*(\d+)\b/i);
   const mode = detectMode(low);
 
-  const schemeUrlMatch = input.match(/\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s"'`;|&<>()[\]]+/i);
+  const schemeUrlMatch = input.match(
+    /\b[a-z][a-z0-9+.-]{0,15}:\/\/(?:\[[0-9a-fA-F:.]+\][^\s"'`;|&<>()[\]]*|[^\s"'`;|&<>()[\]]+)/i
+  );
   const bareLocalMatch = !schemeUrlMatch
-    ? input.match(/\b(localhost|127\.0\.0\.1):(\d{1,5})(?:\/[^\s"'`;|&<>()[\]]*)?\b/i)
+    ? input.match(/(?:\b(?:localhost|127\.0\.0\.1)|\[::1\]):(\d{1,5})\b(?:\/[^\s"'`;|&<>()[\]]*)?/i)
     : null;
 
   const hasExplicitSnippet =
@@ -96,10 +131,10 @@ function compileNaturalLanguage(sentence) {
     return {
       input,
       intent: "demo",
-      goal: `Launch live VeilBreak 14-invariant diagnostic playground & <veil-break> demo (${mode})`,
+      goal: `Launch live VeilBreak 15-invariant diagnostic playground & <veil-break> demo (${mode})`,
       options: { port: demoPort, mode },
       command: `node bin/veilbreak.js demo --port ${demoPort} --mode ${mode}`,
-      reasons: ["Open in standard Chrome/Firefox vs any stealth or automation browser to inspect all 14 invariants + click kinematics live"],
+      reasons: ["Open in standard Chrome/Firefox vs any stealth or automation browser to inspect all 15 invariants + click kinematics live"],
     };
   }
 
@@ -148,8 +183,8 @@ function compileNaturalLanguage(sentence) {
   }
 
   const withoutUrls = input
-    .replace(/\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s"'`,;|<>()[\]]+/gi, " ")
-    .replace(/\b(?:localhost|127\.0\.0\.1):\d{1,5}(?:\/[^\s"'`,;|<>()[\]]*)?/gi, " ");
+    .replace(/\b[a-z][a-z0-9+.-]{0,15}:\/\/(?:\[[0-9a-fA-F:.]+\][^\s"'`,;|&<>()[\]]*|[^\s"'`,;|&<>()[\]]+)/gi, " ")
+    .replace(/(?:\b(?:localhost|127\.0\.0\.1)|\[::1\]):\d{1,5}\b(?:\/[^\s"'`,;|&<>()[\]]*)?/gi, " ");
   const wantsAllRoutes =
     /\b(all routes|all paths|entire site|every route|everything)\b/.test(low) ||
     /(?:^|[\s,'"`(\[])(\/|\*)(?=$|[\s,.)\]])/.test(withoutUrls);

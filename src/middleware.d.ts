@@ -27,16 +27,18 @@ export interface VeilBreakMiddlewareOptions {
   userGestureWindowMs?: number;
   enablePlayground?: boolean;
   exposeDebugHeaders?: boolean;
-  trustProxy?: string | string[];
-  store?: {
-    get(key: string): unknown | Promise<unknown>;
-    set(key: string, value: unknown, ttlMs?: number): unknown | Promise<unknown>;
-  } & (
-    | { take(key: string): unknown | Promise<unknown>; delete?(key: string): unknown | Promise<unknown>; del?(key: string): unknown | Promise<unknown> }
-    | { delete(key: string): unknown | Promise<unknown>; take?(key: string): unknown | Promise<unknown>; del?(key: string): unknown | Promise<unknown> }
-    | { del(key: string): unknown | Promise<unknown>; take?(key: string): unknown | Promise<unknown>; delete?(key: string): unknown | Promise<unknown> }
-  );
-  onDetect?: (event: VeilBreakVerdict & { path: string; method: string }) => void;
+  trustProxy?: string | string[] | null;
+  store?: (
+    {
+      get(key: string): unknown | Promise<unknown>;
+      set(key: string, value: unknown, ttlMs?: number): unknown | Promise<unknown>;
+    } & (
+      | { take(key: string): unknown | Promise<unknown>; delete?(key: string): unknown | Promise<unknown>; del?(key: string): unknown | Promise<unknown> }
+      | { delete(key: string): unknown | Promise<unknown>; take?(key: string): unknown | Promise<unknown>; del?(key: string): unknown | Promise<unknown> }
+      | { del(key: string): unknown | Promise<unknown>; take?(key: string): unknown | Promise<unknown>; delete?(key: string): unknown | Promise<unknown> }
+    )
+  ) | null;
+  onDetect?: ((event: VeilBreakVerdict & { path: string; method: string }) => void) | null;
 }
 
 export interface VeilBreakServerOptions extends VeilBreakMiddlewareOptions {
@@ -65,7 +67,7 @@ export interface VeilBreakMiddleware {
     antiCdp?: boolean;
     allowDevTools?: boolean;
     skipHeaderChecks?: boolean;
-  }): VeilBreakVerdict;
+  }): VeilBreakVerdict & { cdpActive: boolean };
 }
 
 export interface VeilBreakServer {

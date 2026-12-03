@@ -353,6 +353,11 @@ function stripSchemeAndAuthority(rawUrl) {
   return s;
 }
 
+function stripMatrixParam(seg) {
+  const sc = seg.indexOf(";");
+  return sc >= 0 ? seg.slice(0, sc) : seg;
+}
+
 function cleanPathNoCollapse(rawPath) {
   let s = String(rawPath || "/").replace(/\\/g, "/");
   const nul = s.indexOf("\0");
@@ -360,10 +365,10 @@ function cleanPathNoCollapse(rawPath) {
   if (!s.startsWith("/")) s = "/" + s;
   s = s
     .split("/")
-    .map((seg) => seg.split(";")[0])
+    .map(stripMatrixParam)
     .join("/")
     .replace(/\/+/g, "/");
-  if (s.length > 1) s = s.replace(/\/+$/, "");
+  if (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
   return s || "/";
 }
 
@@ -387,12 +392,12 @@ function trimSegmentNoise(normPath) {
     .join("/")
     .replace(/\/+/g, "/");
   if (!s.startsWith("/")) s = "/" + s;
-  if (s.length > 1) s = s.replace(/\/+$/, "");
+  if (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
   return s || "/";
 }
 
 const CLEAN_ASCII_PATH_RE =
-  /^\/(?:[A-Za-z0-9_~:@!$&'()*+,=-]+(?:\.[A-Za-z0-9_~:@!$&'()*+,=-]+)*(?:\/[A-Za-z0-9_~:@!$&'()*+,=-]+(?:\.[A-Za-z0-9_~:@!$&'()*+,=-]+)*)*)?\/?$/;
+  /^\/(?:[A-Za-z0-9_~:@!$&'()*+,=-]+(?:\.[A-Za-z0-9_~:@!$&'()*+,=-]+)*(?:\/[A-Za-z0-9_~:@!$&'()*+,=-]+(?:\.[A-Za-z0-9_~:@!$&'()*+,=-]+)*)*\/?)?$/;
 
 function decodePercent2(s) {
   let out = s;
@@ -409,11 +414,11 @@ function normalizeDecodedPathname(decodedNoQuery) {
   if (!s.startsWith("/")) s = "/" + s;
   s = s
     .split("/")
-    .map((seg) => seg.split(";")[0])
+    .map(stripMatrixParam)
     .join("/");
   s = path.posix.normalize(s);
   if (!s.startsWith("/")) s = "/" + s;
-  if (s.length > 1) s = s.replace(/\/+$/, "");
+  if (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
   s = s.replace(/\?/g, "%3F").replace(/\|/g, "%7C");
   return s;
 }
@@ -783,19 +788,38 @@ function hasMethodOverrideConflict(lookup, expectedMethod) {
 
 function evaluateRequestHeaders(
   headers,
-  { enforcing, requireFetchMetadata, blockAiCrawlers, expectedMethod = "", skipHeaderChecks = false, headersPrevalidated = false }
+  {
+    enforcing = true,
+    requireFetchMetadata = false,
+    blockAiCrawlers = true,
+    expectedMethod = "",
+    skipHeaderChecks = false,
+    headersPrevalidated = false,
+  } = {}
 ) {
   const reasons = [];
   let score = 0;
 
   if (headersPrevalidated) {
-    // O(1) zero-loop fast path when unified ProxySnare's validateHandshakeClientHeaders already verified
+    // Fast path when unified ProxySnare's validateHandshakeClientHeaders already verified
     // CL+TE, method overrides, proxy leaks, AI crawlers, CLI UAs, OS contradiction, and Fetch Metadata:
-    // only check SEC_CH_UA_GREASE_LIE and extract UA OS flags via direct lowercase lookup!
-    const rawUa = headers && typeof headers === "object" ? headers["user-agent"] : "";
-    const rawSecCh = headers && typeof headers === "object" ? headers["sec-ch-ua"] : "";
-    const ua = Array.isArray(rawUa) ? rawUa.join(", ") : String(rawUa ?? "");
-    const secChUa = Array.isArray(rawSecCh) ? rawSecCh.join(", ") : String(rawSecCh ?? "");
+    // only check SEC_CH_UA_GREASE_LIE and extract UA OS flags via case-insensitive lookup!
+    let ua = "";
+    let secChUa = "";
+    if (headers && typeof headers === "object") {
+      for (const k in headers) {
+        if (!Object.prototype.hasOwnProperty.call(headers, k)) continue;
+        if (k === "user-agent" || (k.length === 10 && k.toLowerCase() === "user-agent")) {
+          const raw = headers[k];
+          const val = Array.isArray(raw) ? raw.join(", ") : String(raw ?? "");
+          ua = ua && val ? `${ua}, ${val}` : (ua || val);
+        } else if (k === "sec-ch-ua" || (k.length === 9 && k.toLowerCase() === "sec-ch-ua")) {
+          const raw = headers[k];
+          const val = Array.isArray(raw) ? raw.join(", ") : String(raw ?? "");
+          secChUa = secChUa && val ? `${secChUa}, ${val}` : (secChUa || val);
+        }
+      }
+    }
     const uaLinux = ua.includes("Linux") && !ua.includes("Android");
     const uaWin = ua.includes("Windows NT");
     const uaMac = ua.includes("Macintosh");
@@ -1038,7 +1062,7 @@ function verifyAttestation({
     const isOptStr = (x) => x === null || x === undefined || typeof x === "string";
     const validStrTypes = isOptStr(attObj.p) && isOptStr(attObj.w) && isOptStr(attObj.m) && isOptStr(attObj.u);
     const pRaw = typeof attObj.p === "string" ? attObj.p : "";
-    const p = pRaw.slice(0, 48);
+    const p = pRaw;
     const d = typeof attObj.d === "string" ? attObj.d : "";
     const w = typeof attObj.w === "string" ? attObj.w : "";
     const attM = typeof attObj.m === "string" ? attObj.m.trim().toUpperCase() : "";
@@ -1046,6 +1070,7 @@ function verifyAttestation({
 
     const validNums =
       validStrTypes &&
+      pRaw.length <= 48 &&
       (v === undefined || v === 2) &&
       typeof s === "number" &&
       Number.isInteger(s) &&
@@ -1113,6 +1138,10 @@ function verifyAttestation({
         (uaWin && (p.startsWith("Linux") || p === "MacIntel")) ||
         (uaMac && (p.startsWith("Win") || p.startsWith("Linux")))
       ) {
+        reasons.push("OS_PLATFORM_CONTRADICTION");
+        score += 4;
+      }
+      if ((uaLinux || uaWin || uaMac) && !p && (m === "strict" || m === "paranoid")) {
         reasons.push("OS_PLATFORM_CONTRADICTION");
         score += 4;
       }
@@ -1228,13 +1257,16 @@ function verifyHandshakeProof({
     const { v, ch, s, f, p: pRaw, cdp, wr: wrRaw, wk, ms, d } = proof;
     const isOptStr = (x) => x === null || x === undefined || typeof x === "string";
     const chStr = typeof ch === "string" ? ch : "";
-    const p = typeof pRaw === "string" ? pRaw.slice(0, 48) : "";
-    const wr = typeof wrRaw === "string" ? wrRaw.slice(0, 64) : "";
+    const p = typeof pRaw === "string" ? pRaw : "";
+    const wr = typeof wrRaw === "string" ? wrRaw : "";
     const dStr = typeof d === "string" ? d : "";
     const validTypes =
       isOptStr(pRaw) &&
       isOptStr(wrRaw) &&
       isOptStr(ch) &&
+      p.length <= 48 &&
+      wr.length <= 64 &&
+      chStr.length <= 64 &&
       v === 3 &&
       typeof s === "number" && Number.isInteger(s) && s >= 0 && s <= 10_000 &&
       typeof f === "number" && Number.isInteger(f) && f >= 0 && f <= DEFINED_FLAG_MASK &&

@@ -51,7 +51,7 @@
     <text class="sans hub-title" x="168" y="52.5">VeilBreak — Multi-Engine Browser Integrity Architecture</text>
 
     <rect x="740" y="37.5" width="202" height="21" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.9"/>
-    <text class="mono badge-txt" x="841" y="51.5">14 INVARIANTS · ZERO DEPS</text>
+    <text class="mono badge-txt" x="841" y="51.5">15 INVARIANTS · ZERO DEPS</text>
   </g>
 
   <!-- STAGE 01: INCOMING CLIENT -->
@@ -86,7 +86,7 @@
 
     <!-- Stage 1 Subcard -->
     <rect x="244" y="158" width="232" height="122" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
-    <text class="sans card-ttl" x="256" y="180">Stage 1 · 14 Passive Probes</text>
+    <text class="sans card-ttl" x="256" y="180">Stage 1 · 15 Passive Probes</text>
     <text class="sans body" x="256" y="200">Canvas2D · WebGL · Audio · Rect</text>
     <text class="sans body" x="256" y="218">OS Fonts · Viewport · CDP · Engine</text>
     <rect x="256" y="234" width="162" height="20" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/>
@@ -121,7 +121,7 @@
 
     <text class="sans card-ttl" x="594" y="208">VeilBreak Verifier</text>
     <text class="sans body" x="594" y="228">Node Proxy / Express</text>
-    <text class="sans body" x="594" y="245">Python Stdlib Verifier</text>
+    <text class="sans body" x="594" y="245">Unified ProxySnare Bridge</text>
 
     <rect x="594" y="264" width="152" height="22" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/>
     <text class="mono pill-txt" x="670" y="278.5">1-USE TICKET + POW</text>

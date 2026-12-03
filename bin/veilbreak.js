@@ -1,16 +1,35 @@
 #!/usr/bin/env node
 "use strict";
 
+const crypto = require("node:crypto");
+const fs = require("node:fs");
 const http = require("node:http");
-const { createVeilBreakServer, compileNaturalLanguage, normalizeMode } = require("../src/index.js");
+const path = require("node:path");
+const {
+  createVeilBreakServer,
+  compileNaturalLanguage,
+  normalizeMode,
+  resolvePreset,
+  buildBrowserGateScript,
+} = require("../src/index.js");
 
 const pkgVersion = (() => {
   try {
-    return require("../package.json").version || "2.1.0";
+    return require("../package.json").version || "2.2.0";
   } catch {
-    return "2.1.0";
+    return "2.2.0";
   }
 })();
+
+function shellQuote(arg) {
+  const s = String(arg);
+  if (/^[a-zA-Z0-9_./:@=,-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+function escapeHtmlAttr(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 
 function printHelp() {
   console.log(`VeilBreak v${pkgVersion} — Universal Anti-Stealth & Browser Integrity Gate
@@ -22,31 +41,67 @@ Natural-Language Mode:
 
 Commands:
   node bin/veilbreak.js protect --target <url> [--port 8080] [--host 127.0.0.1]
-                        [--mode strict|balanced|monitor|observe|off] [--paths /api]
-                        [--trust-proxy 127.0.0.1,10.0.0.0/8] [--pow-bits 12]
+                        [--mode strict|paranoid|balanced|monitor|observe|off] [--paths /api]
+                        [--trust-proxy 127.0.0.1,10.0.0.0/8] [--pow-bits 12] [--allow-devtools]
                         [--no-playground] [--no-debug-headers] [--no-inject] [--no-anti-cdp]
-  node bin/veilbreak.js demo [--port 8089] [--host 127.0.0.1] [--mode strict|balanced|monitor|observe|off]
-  node bin/veilbreak.js snippet [--mode strict|balanced|monitor|observe|off]
+  node bin/veilbreak.js gate [--mode strict|paranoid|balanced|monitor|observe|off] [--paths /api]
+                        [--base-path /__veilbreak] [--allow-devtools] [--no-anti-cdp] [--sri] [--out <file>]
+  node bin/veilbreak.js demo [--port 8089] [--host 127.0.0.1]
+                        [--mode strict|paranoid|balanced|monitor|observe|off] [--allow-devtools] [--no-anti-cdp]
+  node bin/veilbreak.js snippet [--mode strict|paranoid|balanced|monitor|observe|off] [--allow-devtools]
   node bin/veilbreak.js ask|do "<natural language>" [--dry-run] [--json]
   node bin/veilbreak.js explain "<natural language>" [--json]
 `);
 }
 
-function buildSnippetsText(rawMode = "strict") {
+function buildSnippetsText(rawMode = "strict", allowDevTools = false) {
   const mode = normalizeMode(rawMode);
+  const devAttr = allowDevTools ? ' data-allow-devtools="true"' : "";
+  const devOpt = allowDevTools ? ", allowDevTools: true" : "";
   return `<!-- 1. One-line HTML drop-in (blocks stealth & automated browsers across the page) -->
-<script src="/__veilbreak/gate.js" data-mode="${mode}" data-block-page="true"></script>
+<script src="/__veilbreak/gate.js" data-mode="${mode}" data-block-page="true"${devAttr}></script>
 
 <!-- 2. Protect any specific Web Component / section with <veil-break> -->
-<script src="/__veilbreak/gate.js" data-mode="${mode}" data-block-page="false"></script>
+<script src="/__veilbreak/gate.js" data-mode="${mode}" data-block-page="false"${devAttr}></script>
 <veil-break mode="${mode}">
   <my-pricing-widget></my-pricing-widget>
 </veil-break>
 
 // 3. Express / Node.js server middleware (remember to include <script src="/__veilbreak/gate.js"> in your HTML!)
 const { createVeilBreakMiddleware } = require("veilbreak");
-app.use(createVeilBreakMiddleware({ mode: "${mode}", protectedPaths: ["/api"] }));
+app.use(createVeilBreakMiddleware({ mode: "${mode}", protectedPaths: ["/api"]${devOpt} }));
 `;
+}
+
+function parseTargetStrict(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) throw new Error("Flag '--target' cannot be empty");
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid --target URL '${trimmed}': expected http:// or https:// URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported --target URL scheme '${parsed.protocol}': expected http:// or https://`);
+  }
+  return parsed.toString().replace(/\/$/, "");
+}
+
+function parseBasePathStrict(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) throw new Error("Flag '--base-path' cannot be empty");
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
+    throw new Error(`Invalid --base-path '${trimmed}': expected a root-relative pathname starting with '/'`);
+  }
+  if (trimmed.includes("?") || trimmed.includes("#") || /[\r\n\0\s]/.test(trimmed)) {
+    throw new Error(`Invalid --base-path '${trimmed}': query ('?'), fragment ('#'), and whitespace are not allowed`);
+  }
+  const clean = trimmed.replace(/\/+$/, "");
+  if (!clean) {
+    throw new Error("Invalid --base-path '/': expected a non-root prefix such as '/__veilbreak' or '/guard'");
+  }
+  return clean;
 }
 
 function parsePortStrict(raw) {
@@ -75,8 +130,27 @@ function parseNonNegIntFlag(flag, raw, maxVal = 22) {
 
 function parseFlags(args, { allowPositional = false, allowedFlags = null } = {}) {
   const opts = { positionals: [] };
-  const valueFlags = new Set(["--target", "--port", "--host", "--mode", "--paths", "--trust-proxy", "--pow-bits"]);
-  const boolFlags = new Set(["--dry-run", "--json", "--no-playground", "--no-debug-headers", "--no-inject", "--no-anti-cdp"]);
+  const valueFlags = new Set([
+    "--target",
+    "--port",
+    "--host",
+    "--mode",
+    "--paths",
+    "--trust-proxy",
+    "--pow-bits",
+    "--out",
+    "--base-path",
+  ]);
+  const boolFlags = new Set([
+    "--dry-run",
+    "--json",
+    "--sri",
+    "--allow-devtools",
+    "--no-playground",
+    "--no-debug-headers",
+    "--no-inject",
+    "--no-anti-cdp",
+  ]);
   let endOfFlags = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -111,6 +185,8 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
       }
       if (a === "--dry-run") opts.dryRun = true;
       else if (a === "--json") opts.json = true;
+      else if (a === "--sri") opts.sri = true;
+      else if (a === "--allow-devtools") opts.allowDevTools = true;
       else if (a === "--no-playground") opts.enablePlayground = false;
       else if (a === "--no-debug-headers") opts.exposeDebugHeaders = false;
       else if (a === "--no-inject") opts.injectGate = false;
@@ -127,8 +203,7 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
         throw new Error(`Flag '${a}' requires a value`);
       }
       if (a === "--target") {
-        if (!val.trim()) throw new Error("Flag '--target' cannot be empty");
-        opts.target = val.trim();
+        opts.target = parseTargetStrict(val);
       } else if (a === "--port") {
         opts.port = parsePortStrict(val);
       } else if (a === "--host") {
@@ -146,6 +221,11 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
         opts.trustProxy = list;
       } else if (a === "--pow-bits") {
         opts.ticketPowBits = parseNonNegIntFlag("--pow-bits", val, 22);
+      } else if (a === "--out") {
+        if (!val.trim()) throw new Error("Flag '--out' cannot be empty");
+        opts.out = val.trim();
+      } else if (a === "--base-path") {
+        opts.basePath = parseBasePathStrict(val);
       }
       continue;
     }
@@ -161,6 +241,75 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
   return opts;
 }
 
+function formatHostForUrl(rawHost) {
+  const h = String(rawHost || "127.0.0.1").trim() || "127.0.0.1";
+  const bare = h.startsWith("[") && h.endsWith("]") ? h.slice(1, -1) : h;
+  return bare.includes(":") ? `[${bare}]` : bare;
+}
+
+function applyCliOverridesToPlan(plan, flags) {
+  const hasCliOverride =
+    flags.port !== undefined ||
+    flags.mode !== undefined ||
+    flags.target !== undefined ||
+    flags.protectedPaths !== undefined ||
+    flags.trustProxy !== undefined ||
+    flags.host !== undefined ||
+    flags.ticketPowBits !== undefined ||
+    flags.allowDevTools !== undefined ||
+    flags.antiCdp !== undefined ||
+    flags.injectGate !== undefined ||
+    flags.enablePlayground !== undefined ||
+    flags.exposeDebugHeaders !== undefined;
+
+  if (flags.port !== undefined && plan.intent !== "snippet") plan.options.port = flags.port;
+  if (flags.mode !== undefined) plan.options.mode = flags.mode;
+  if (plan.intent === "protect") {
+    if (flags.target !== undefined) plan.options.target = flags.target;
+    if (flags.protectedPaths !== undefined) plan.options.protectedPaths = flags.protectedPaths;
+    if (flags.trustProxy !== undefined) plan.options.trustProxy = flags.trustProxy.join(",");
+  }
+
+  if (!hasCliOverride) return plan;
+
+  if (plan.intent === "snippet") {
+    plan.goal = `Print ready-to-paste HTML, <veil-break> Web Component, and Express integration snippets (${plan.options.mode})`;
+    const parts = [`node bin/veilbreak.js snippet --mode ${plan.options.mode}`];
+    if (flags.allowDevTools) parts.push("--allow-devtools");
+    plan.command = parts.join(" ");
+    return plan;
+  }
+
+  if (plan.intent === "demo") {
+    plan.goal = `Launch live VeilBreak 15-invariant diagnostic playground & <veil-break> demo (${plan.options.mode})`;
+    const parts = ["node bin/veilbreak.js demo", `--port ${plan.options.port}`, `--mode ${plan.options.mode}`];
+    if (flags.host) parts.push(`--host ${shellQuote(flags.host)}`);
+    if (flags.allowDevTools) parts.push("--allow-devtools");
+    if (flags.antiCdp === false) parts.push("--no-anti-cdp");
+    plan.command = parts.join(" ");
+    return plan;
+  }
+
+  const hostUrl = formatHostForUrl(flags.host || "127.0.0.1");
+  plan.goal = `Protect ${plan.options.target} against stealth & automated browsers on http://${hostUrl}:${plan.options.port} (${plan.options.mode})`;
+  const cmdParts = [
+    "node bin/veilbreak.js protect",
+    `--target ${shellQuote(plan.options.target)}`,
+    `--port ${plan.options.port}`,
+  ];
+  if (flags.host) cmdParts.push(`--host ${shellQuote(flags.host)}`);
+  cmdParts.push(`--mode ${plan.options.mode}`, `--paths ${shellQuote(plan.options.protectedPaths.join(","))}`);
+  if (plan.options.trustProxy) cmdParts.push(`--trust-proxy ${shellQuote(plan.options.trustProxy)}`);
+  if (flags.ticketPowBits !== undefined) cmdParts.push(`--pow-bits ${flags.ticketPowBits}`);
+  if (flags.allowDevTools) cmdParts.push("--allow-devtools");
+  if (flags.enablePlayground === false) cmdParts.push("--no-playground");
+  if (flags.exposeDebugHeaders === false) cmdParts.push("--no-debug-headers");
+  if (flags.injectGate === false) cmdParts.push("--no-inject");
+  if (flags.antiCdp === false) cmdParts.push("--no-anti-cdp");
+  plan.command = cmdParts.join(" ");
+  return plan;
+}
+
 function attachGracefulShutdown(closers) {
   let closing = false;
   const shutdown = () => {
@@ -174,7 +323,7 @@ function attachGracefulShutdown(closers) {
   process.on("SIGTERM", shutdown);
 }
 
-async function runDemo(port = 8089, mode = "strict", host = "127.0.0.1", quietStdout = false) {
+async function runDemo(port = 8089, mode = "strict", host = "127.0.0.1", quietStdout = false, { allowDevTools, antiCdp } = {}) {
   const safeMode = normalizeMode(mode);
   const backend = http.createServer((req, res) => {
     const pathname = String(req.url || "/").split("?")[0];
@@ -189,7 +338,7 @@ async function runDemo(port = 8089, mode = "strict", host = "127.0.0.1", quietSt
   <h1>VeilBreak Protected Page (${safeMode})</h1>
   <p id="page-secret">REAL_BROWSER_CONTENT_MOUNTED</p>
   <veil-break id="wc-demo" mode="${safeMode}"><div id="wc-inner">WC_SECRET_VISIBLE</div></veil-break>
-  <p><a href="/__veilbreak/playground" style="color:#38bdf8;">Open Live 14-Invariant Diagnostic Playground →</a></p>
+  <p><a href="/__veilbreak/playground" style="color:#38bdf8;">Open Live 15-Invariant Diagnostic Playground →</a></p>
 </body></html>`;
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": Buffer.byteLength(html) });
     res.end(html);
@@ -216,6 +365,8 @@ async function runDemo(port = 8089, mode = "strict", host = "127.0.0.1", quietSt
       mode: safeMode,
       protectedPaths: ["/api"],
       autoBlockPage: true,
+      allowDevTools,
+      antiCdp,
       onDetect: (ev) => {
         console.error(
           `[veilbreak] ${ev.blocked ? "BLOCKED" : "FLAGGED"} ${ev.method} ${ev.path} score=${ev.score}/${ev.threshold} reasons=${ev.reasons.join(",")}`
@@ -240,17 +391,29 @@ const PROTECT_FLAGS = new Set([
   "--host",
   "--mode",
   "--paths",
+  "--base-path",
   "--trust-proxy",
   "--pow-bits",
+  "--allow-devtools",
   "--no-playground",
   "--no-debug-headers",
   "--no-inject",
   "--no-anti-cdp",
 ]);
-const DEMO_FLAGS = new Set(["--port", "--host", "--mode"]);
-const SNIPPET_FLAGS = new Set(["--mode"]);
+const GATE_FLAGS = new Set([
+  "--mode",
+  "--paths",
+  "--base-path",
+  "--sri",
+  "--out",
+  "--allow-devtools",
+  "--no-anti-cdp",
+  "--json",
+]);
+const DEMO_FLAGS = new Set(["--port", "--host", "--mode", "--allow-devtools", "--no-anti-cdp"]);
+const SNIPPET_FLAGS = new Set(["--mode", "--allow-devtools"]);
 const ASK_FLAGS = new Set([...PROTECT_FLAGS, "--dry-run", "--json"]);
-const EXPLAIN_FLAGS = new Set(["--json", "--port", "--mode", "--target", "--paths", "--trust-proxy"]);
+const EXPLAIN_FLAGS = new Set([...PROTECT_FLAGS, "--json"]);
 
 async function main() {
   const [, , cmd, ...rest] = process.argv;
@@ -265,7 +428,61 @@ async function main() {
       printHelp();
       return;
     }
-    console.log(buildSnippetsText(f.mode || "strict"));
+    console.log(buildSnippetsText(f.mode || "strict", Boolean(f.allowDevTools)));
+    return;
+  }
+
+  if (cmd === "gate") {
+    const f = parseFlags(rest, { allowedFlags: GATE_FLAGS });
+    if (f.help) {
+      printHelp();
+      return;
+    }
+    const mode = normalizeMode(f.mode || "strict");
+    const preset = resolvePreset(mode, {
+      ...(f.antiCdp !== undefined ? { antiCdp: f.antiCdp } : {}),
+      ...(f.allowDevTools !== undefined ? { allowDevTools: f.allowDevTools } : {}),
+      ...(f.sri ? { sri: true } : {}),
+    });
+    const basePath = String(f.basePath || "/__veilbreak").replace(/\/+$/, "") || "/__veilbreak";
+    const js = buildBrowserGateScript({
+      basePath,
+      defaultMode: mode,
+      protectedPaths: f.protectedPaths || ["/api"],
+      autoBlockPage: preset.autoBlockPage,
+      antiCdp: preset.antiCdp,
+      allowDevTools: preset.allowDevTools,
+      sri: Boolean(f.sri),
+    });
+    const outJs = `${js}\n`;
+    const buf = Buffer.from(outJs, "utf8");
+    const sriVal = `sha384-${crypto.createHash("sha384").update(buf).digest("base64")}`;
+    const ver = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
+    const blockAttr = preset.autoBlockPage ? "true" : "false";
+    const cdpAttr = preset.antiCdp === false ? ' data-anti-cdp="false"' : "";
+    const devAttr = f.allowDevTools === true ? ' data-allow-devtools="true"' : "";
+    const tag = `<script src="${escapeHtmlAttr(`${basePath}/gate.js?v=${ver}`)}" integrity="${sriVal}" data-mode="${mode}" data-block-page="${blockAttr}"${cdpAttr}${devAttr}></script>`;
+
+    if (f.out) {
+      const outPath = path.resolve(f.out);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, buf);
+      if (f.json) {
+        console.log(JSON.stringify({ ok: true, out: outPath, bytes: buf.length, mode, version: ver, sri: sriVal, tag }, null, 2));
+      } else {
+        console.log(`Wrote ${outPath} (${buf.length} bytes, mode=${mode})`);
+        console.log(`SRI: ${sriVal}`);
+        console.log(`Tag: ${tag}`);
+      }
+      return;
+    }
+
+    if (f.json) {
+      console.log(JSON.stringify({ ok: true, bytes: buf.length, mode, version: ver, sri: sriVal, tag, script: outJs }, null, 2));
+      return;
+    }
+    process.stdout.write(buf);
+    process.stderr.write(`SRI: ${sriVal}\nTag: ${tag}\n`);
     return;
   }
 
@@ -279,18 +496,17 @@ async function main() {
       printHelp();
       return;
     }
-    const plan = compileNaturalLanguage(flags.positionals.join(" "));
-    if (flags.port !== undefined && plan.intent !== "snippet") plan.options.port = flags.port;
-    if (flags.mode !== undefined) plan.options.mode = flags.mode;
-    if (flags.target !== undefined && plan.intent === "protect") plan.options.target = flags.target;
-    if (flags.protectedPaths !== undefined && plan.intent === "protect") plan.options.protectedPaths = flags.protectedPaths;
-    if (flags.trustProxy !== undefined && plan.intent === "protect") plan.options.trustProxy = flags.trustProxy;
+    const rawPlan = compileNaturalLanguage(flags.positionals.join(" "));
+    if (rawPlan.intent === "demo" && flags.enablePlayground === false) {
+      throw new Error("Flag '--no-playground' cannot be used with demo/playground intent");
+    }
+    const plan = applyCliOverridesToPlan(rawPlan, flags);
 
     const dryRun = forceDry || Boolean(flags.dryRun);
     if (flags.json) {
       const payload = { ok: true, dryRun, ...plan };
       if (!dryRun && plan.intent === "snippet") {
-        payload.snippet = buildSnippetsText(plan.options.mode);
+        payload.snippet = buildSnippetsText(plan.options.mode, Boolean(flags.allowDevTools));
       }
       console.log(JSON.stringify(payload, null, 2));
       if (dryRun || plan.intent === "snippet") return;
@@ -307,20 +523,25 @@ async function main() {
       }
     }
     if (plan.intent === "snippet") {
-      console.log(buildSnippetsText(plan.options.mode));
+      console.log(buildSnippetsText(plan.options.mode, Boolean(flags.allowDevTools)));
       return;
     }
     if (plan.intent === "demo") {
-      await runDemo(plan.options.port, plan.options.mode, flags.host || "127.0.0.1", Boolean(flags.json));
+      await runDemo(plan.options.port, plan.options.mode, flags.host || "127.0.0.1", Boolean(flags.json), {
+        allowDevTools: flags.allowDevTools,
+        antiCdp: flags.antiCdp,
+      });
       return;
     }
     const shield = createVeilBreakServer({
       ...plan.options,
+      basePath: flags.basePath,
       ticketPowBits: flags.ticketPowBits,
       enablePlayground: flags.enablePlayground,
       exposeDebugHeaders: flags.exposeDebugHeaders,
       injectGate: flags.injectGate,
       antiCdp: flags.antiCdp,
+      allowDevTools: flags.allowDevTools,
       onDetect: (ev) =>
         console.error(
           `[veilbreak] ${ev.blocked ? "BLOCKED" : "FLAGGED"} ${ev.method} ${ev.path} score=${ev.score}/${ev.threshold} reasons=${ev.reasons.join(",")}`
@@ -340,7 +561,10 @@ async function main() {
       printHelp();
       return;
     }
-    await runDemo(f.port ?? 8089, f.mode || "strict", f.host || "127.0.0.1");
+    await runDemo(f.port ?? 8089, f.mode || "strict", f.host || "127.0.0.1", false, {
+      allowDevTools: f.allowDevTools,
+      antiCdp: f.antiCdp,
+    });
     return;
   }
 
@@ -357,6 +581,7 @@ async function main() {
     const shield = createVeilBreakServer({
       target: f.target,
       mode: f.mode || "strict",
+      basePath: f.basePath,
       protectedPaths: f.protectedPaths || ["/api"],
       trustProxy: f.trustProxy,
       ticketPowBits: f.ticketPowBits,
@@ -364,6 +589,7 @@ async function main() {
       exposeDebugHeaders: f.exposeDebugHeaders,
       injectGate: f.injectGate,
       antiCdp: f.antiCdp,
+      allowDevTools: f.allowDevTools,
       onDetect: (ev) => {
         console.error(
           `[veilbreak] ${ev.blocked ? "BLOCKED" : "FLAGGED"} ${ev.method} ${ev.path} score=${ev.score}/${ev.threshold} reasons=${ev.reasons.join(",")}`

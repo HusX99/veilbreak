@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Verify Suite & Strict TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify git tag matches package.json version
+        if: github.ref_type == 'tag'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          PKG_VER="v$(node -p 'require("./package.json").version')"
+          if [ "$TAG_NAME" != "$PKG_VER" ]; then
+            echo "ERROR: Tag '$TAG_NAME' does not match package.json version '$PKG_VER'" >&2
+            exit 1
+          fi
+
+      - name: Install TypeScript for strict declaration verification
+        run: npm install --no-save typescript @types/node
+
+      - name: Run full test suite with mandatory TypeScript consumer checks
+        env:
+          CI_REQUIRE_TSC: "1"
+        run: npm test
+
+  release:
+    name: Build Standalone Bundle & Publish Release
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build zero-dependency standalone release artifacts and npm tarball
+        run: |
+          npm run build:release
+          ./dist/veilbreak-cli.cjs --help >/dev/null
+          npm pack --dry-run --json | node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(0, "utf8"));
+            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
+            const files = (data[0]?.files || []).map((f) => String(f.path || ""));
+            const bad = files.filter((p) => !allowRe.test(p));
+            if (files.length === 0 || bad.length > 0) {
+              console.error("ERROR: Invalid npm tarball contents:", bad);
+              process.exit(1);
+            }
+          '
+          VER="$(node -p 'require("./package.json").version')"
+          TARBALL="$(npm pack --quiet)"
+          EXPECTED_TGZ="veilbreak-${VER}.tgz"
+          if [ "$TARBALL" != "$EXPECTED_TGZ" ] || [ ! -f "$EXPECTED_TGZ" ]; then
+            echo "ERROR: Expected tarball '$EXPECTED_TGZ', got '$TARBALL'" >&2
+            exit 1
+          fi
+          mv "$EXPECTED_TGZ" "dist/$EXPECTED_TGZ"
+          (
+            cd dist
+            sha256sum veilbreak-cli.cjs veilbreak-gate.js veilbreak-gate.balanced.js SRI.txt "$EXPECTED_TGZ" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Upload workflow release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: veilbreak-release-bundle
+          path: |
+            dist/veilbreak-cli.cjs
+            dist/veilbreak-gate.js
+            dist/veilbreak-gate.balanced.js
+            dist/SRI.txt
+            dist/SHA256SUMS.txt
+            dist/*.tgz
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/veilbreak-cli.cjs
+            dist/veilbreak-gate.js
+            dist/veilbreak-gate.balanced.js
+            dist/SRI.txt
+            dist/SHA256SUMS.txt
+            dist/*.tgz

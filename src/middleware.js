@@ -288,6 +288,300 @@ function nonNegativeIntOption(val, fallback, name, maxVal = 22) {
   return val;
 }
 
+const VB_PROXY_HANDOFF_SYM = Symbol("vbProxyHandoff");
+const HANDOFF_REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
+const HANDOFF_STRIP_HEADERS = new Set([
+  "location",
+  "content-length",
+  "content-encoding",
+  "content-type",
+  "transfer-encoding",
+  "trailer",
+  "etag",
+  "last-modified",
+  "expires",
+  "age",
+  "surrogate-control",
+  "cdn-cache-control",
+]);
+
+function isHandoffStripHeader(kl) {
+  return HANDOFF_STRIP_HEADERS.has(kl) || kl.endsWith("-cdn-cache-control");
+}
+
+function appendVaryToken(existing, token) {
+  const parts = [];
+  const addRaw = (v) => {
+    if (Array.isArray(v)) {
+      for (const item of v) addRaw(item);
+      return;
+    }
+    if (typeof v !== "string") return;
+    for (const seg of v.split(",")) {
+      const t = seg.trim();
+      if (t) parts.push(t);
+    }
+  };
+  addRaw(existing);
+  if (parts.some((p) => p === "*")) return "*";
+  const want = token.toLowerCase();
+  if (!parts.some((p) => p.toLowerCase() === want)) parts.push(token);
+  return parts.join(", ");
+}
+
+function resolveCrossOriginHandoffUrl(req, rawLocation, fromTrustedProxy = false) {
+  const loc = (Array.isArray(rawLocation) ? String(rawLocation[0] || "") : String(rawLocation || "")).trim();
+  if (!loc || /[\r\n]/.test(loc)) return null;
+  const xfhRaw = fromTrustedProxy ? String(req?.headers?.["x-forwarded-host"] || "").split(",", 1)[0].trim() : "";
+  const rawHost = xfhRaw || String(req?.headers?.host || "").trim();
+  if (!rawHost || /[\s/\\@#?]/.test(rawHost)) return null;
+  const xfpRaw = fromTrustedProxy
+    ? String(req?.headers?.["x-forwarded-proto"] || "").split(",", 1)[0].trim().toLowerCase()
+    : "";
+  const proto = xfpRaw === "https"
+    ? "https:"
+    : (xfpRaw === "http" ? "http:" : (req?.socket?.encrypted ? "https:" : "http:"));
+  try {
+    const base = new URL(`${proto}//${rawHost}`);
+    const target = new URL(loc, base);
+    if ((target.protocol !== "http:" && target.protocol !== "https:") || target.origin === base.origin) {
+      return null;
+    }
+    return target.href;
+  } catch {
+    return null;
+  }
+}
+
+function installCrossOriginHandoffInterceptor(req, res, fromTrustedProxy = false) {
+  if (!res || typeof res.writeHead !== "function" || typeof res.end !== "function" || res[VB_PROXY_HANDOFF_SYM]) {
+    return;
+  }
+  res[VB_PROXY_HANDOFF_SYM] = true;
+  const origWriteHead = res.writeHead;
+  const origWrite = typeof res.write === "function" ? res.write : null;
+  const origEnd = res.end;
+  let suppressedBody = false;
+  let handoffHeadersFlushed = false;
+
+  const normalizeHeaderEntries = (hdrsArg) => {
+    const out = [];
+    if (!hdrsArg) return out;
+    if (Array.isArray(hdrsArg)) {
+      for (let i = 0; i + 1 < hdrsArg.length; i += 2) {
+        out.push([String(hdrsArg[i]), hdrsArg[i + 1]]);
+      }
+      return out;
+    }
+    if (typeof hdrsArg === "object") {
+      for (const k of Object.keys(hdrsArg)) {
+        out.push([k, hdrsArg[k]]);
+      }
+    }
+    return out;
+  };
+
+  const applyHandoffToResHeaders = (handoffUrl) => {
+    const existingVary = typeof res.getHeader === "function" ? res.getHeader("vary") : undefined;
+    if (typeof res.removeHeader === "function") {
+      for (const h of HANDOFF_STRIP_HEADERS) {
+        try { res.removeHeader(h); } catch {}
+      }
+      if (typeof res.getHeaderNames === "function") {
+        for (const curName of res.getHeaderNames()) {
+          if (isHandoffStripHeader(String(curName).toLowerCase())) {
+            try { res.removeHeader(curName); } catch {}
+          }
+        }
+      }
+    }
+    if (typeof res.setHeader === "function") {
+      res.setHeader("X-VB-Handoff-URL", handoffUrl);
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Vary", appendVaryToken(existingVary, "X-VB-Handoff"));
+      res.setHeader("Content-Length", "0");
+    }
+    res.statusCode = 200;
+  };
+
+  res.writeHead = function veilBreakHandoffWriteHead(statusCode, statusMessage, headers) {
+    let hdrsArg = headers;
+    let hasMsg = true;
+    if (typeof statusMessage === "object" && statusMessage !== null) {
+      hdrsArg = statusMessage;
+      hasMsg = false;
+    } else if (statusMessage === undefined) {
+      hasMsg = false;
+    }
+    if (!suppressedBody && HANDOFF_REDIRECT_CODES.has(Number(statusCode))) {
+      const entries = normalizeHeaderEntries(hdrsArg);
+      let loc = undefined;
+      const argVaryParts = [];
+      for (const [k, v] of entries) {
+        const kl = k.toLowerCase();
+        if (kl === "location") loc = v;
+        else if (kl === "vary") argVaryParts.push(v);
+      }
+      if (loc === undefined && typeof this.getHeader === "function") {
+        loc = this.getHeader("location");
+      }
+      const handoffUrl = resolveCrossOriginHandoffUrl(req, loc, fromTrustedProxy);
+      if (handoffUrl) {
+        const prevStatusCode = this.statusCode;
+        const prevStatusMessage = this.statusMessage;
+        const prevHeaders = typeof this.getHeaders === "function" ? { ...this.getHeaders() } : null;
+        const savedStripped = [];
+        if (typeof this.removeHeader === "function") {
+          for (const h of HANDOFF_STRIP_HEADERS) {
+            if (typeof this.getHeader === "function") {
+              const prev = this.getHeader(h);
+              if (prev !== undefined) savedStripped.push([h, prev]);
+            }
+            try { this.removeHeader(h); } catch {}
+          }
+          if (typeof this.getHeaderNames === "function") {
+            for (const curName of this.getHeaderNames()) {
+              const kl = String(curName).toLowerCase();
+              if (kl.endsWith("-cdn-cache-control")) {
+                if (typeof this.getHeader === "function") {
+                  const prev = this.getHeader(curName);
+                  if (prev !== undefined) savedStripped.push([curName, prev]);
+                }
+                try { this.removeHeader(curName); } catch {}
+              }
+            }
+          }
+        }
+        const restoreBeforeCommit = () => {
+          if (this.headersSent) return;
+          try { this.statusCode = prevStatusCode; } catch {}
+          try { this.statusMessage = prevStatusMessage; } catch {}
+          if (prevHeaders && typeof this.getHeaderNames === "function" && typeof this.removeHeader === "function") {
+            for (const curName of this.getHeaderNames()) {
+              if (!Object.prototype.hasOwnProperty.call(prevHeaders, curName)) {
+                try { this.removeHeader(curName); } catch {}
+              }
+            }
+            if (typeof this.setHeader === "function") {
+              for (const [h, prev] of Object.entries(prevHeaders)) {
+                try { this.setHeader(h, prev); } catch {}
+              }
+            }
+          } else if (typeof this.setHeader === "function") {
+            for (const [h, prev] of savedStripped) {
+              try { this.setHeader(h, prev); } catch {}
+            }
+          }
+        };
+        const mergedVary = appendVaryToken(
+          argVaryParts.length > 0 ? argVaryParts : (typeof this.getHeader === "function" ? this.getHeader("vary") : undefined),
+          "X-VB-Handoff"
+        );
+        let whRet;
+        try {
+          if (Array.isArray(hdrsArg)) {
+            const outArr = [];
+            for (const [k, v] of entries) {
+              const kl = k.toLowerCase();
+              if (isHandoffStripHeader(kl) || kl === "cache-control" || kl === "vary" || kl === "x-vb-handoff-url") continue;
+              if (Array.isArray(v)) {
+                for (const item of v) outArr.push(k, item);
+              } else {
+                outArr.push(k, v);
+              }
+            }
+            outArr.push(
+              "X-VB-Handoff-URL", handoffUrl,
+              "Cache-Control", "no-store",
+              "Vary", mergedVary,
+              "Content-Length", "0"
+            );
+            whRet = origWriteHead.call(this, 200, outArr);
+          } else {
+            const outHdrs = {};
+            const seenKeys = new Map();
+            for (const [k, v] of entries) {
+              const kl = k.toLowerCase();
+              if (isHandoffStripHeader(kl) || kl === "cache-control" || kl === "vary" || kl === "x-vb-handoff-url") continue;
+              const prevKey = seenKeys.get(kl);
+              if (prevKey !== undefined) {
+                const existing = outHdrs[prevKey];
+                const nextVals = Array.isArray(v) ? v : [v];
+                outHdrs[prevKey] = Array.isArray(existing) ? existing.concat(nextVals) : [existing, ...nextVals];
+              } else {
+                seenKeys.set(kl, k);
+                outHdrs[k] = Array.isArray(v) ? [...v] : v;
+              }
+            }
+            outHdrs["X-VB-Handoff-URL"] = handoffUrl;
+            outHdrs["Cache-Control"] = "no-store";
+            outHdrs["Vary"] = mergedVary;
+            outHdrs["Content-Length"] = "0";
+            whRet = origWriteHead.call(this, 200, outHdrs);
+          }
+        } catch (err) {
+          restoreBeforeCommit();
+          throw err;
+        }
+        suppressedBody = true;
+        return whRet;
+      }
+    }
+    return hasMsg
+      ? origWriteHead.call(this, statusCode, statusMessage, hdrsArg)
+      : (hdrsArg !== undefined ? origWriteHead.call(this, statusCode, hdrsArg) : origWriteHead.call(this, statusCode));
+  };
+
+  if (origWrite) {
+    res.write = function veilBreakHandoffWrite(chunk, encoding, cb) {
+      if (!suppressedBody && !this.headersSent && HANDOFF_REDIRECT_CODES.has(Number(this.statusCode))) {
+        const loc = typeof this.getHeader === "function" ? this.getHeader("location") : undefined;
+        const handoffUrl = resolveCrossOriginHandoffUrl(req, loc, fromTrustedProxy);
+        if (handoffUrl) {
+          applyHandoffToResHeaders(handoffUrl);
+          if (typeof this.flushHeaders === "function") {
+            this.flushHeaders();
+          } else {
+            origWriteHead.call(this, 200);
+          }
+          handoffHeadersFlushed = true;
+          suppressedBody = true;
+        }
+      }
+      if (suppressedBody) {
+        if (!handoffHeadersFlushed) {
+          if (typeof this.flushHeaders === "function") {
+            this.flushHeaders();
+          } else if (!this.headersSent) {
+            origWriteHead.call(this, 200);
+          }
+          handoffHeadersFlushed = true;
+        }
+        const fn = typeof encoding === "function" ? encoding : cb;
+        if (typeof fn === "function") process.nextTick(fn);
+        return true;
+      }
+      return origWrite.apply(this, arguments);
+    };
+  }
+
+  res.end = function veilBreakHandoffEnd(chunk, encoding, cb) {
+    if (!suppressedBody && !this.headersSent && HANDOFF_REDIRECT_CODES.has(Number(this.statusCode))) {
+      const loc = typeof this.getHeader === "function" ? this.getHeader("location") : undefined;
+      const handoffUrl = resolveCrossOriginHandoffUrl(req, loc, fromTrustedProxy);
+      if (handoffUrl) {
+        suppressedBody = true;
+        applyHandoffToResHeaders(handoffUrl);
+      }
+    }
+    if (suppressedBody) {
+      const endCb = typeof chunk === "function" ? chunk : (typeof encoding === "function" ? encoding : cb);
+      return typeof endCb === "function" ? origEnd.call(this, endCb) : origEnd.call(this);
+    }
+    return origEnd.apply(this, arguments);
+  };
+}
+
 function parseHttpOriginHost(originRaw) {
   const s = String(originRaw || "").trim();
   if (!s || s.includes("?") || s.includes("#") || s.includes("@") || !/^https?:\/\/[^/\\]/i.test(s)) return "";
@@ -470,7 +764,7 @@ function createVeilBreakMiddleware(options = {}) {
     return { buf: ga.buf, enc: "", etag: `"${ga.version}"` };
   };
   const playgroundHtmlBuf = enablePlayground
-    ? Buffer.from(buildPlaygroundHtml({ basePath, mode, antiCdp }), "utf8")
+    ? Buffer.from(buildPlaygroundHtml({ basePath, mode, antiCdp, allowDevTools }), "utf8")
     : null;
 
   function allowTicketMint(ip, now) {
@@ -548,8 +842,13 @@ function createVeilBreakMiddleware(options = {}) {
         ? await extStore.take(key)
         : await (async () => {
             const v = await extStore.get(key);
-            if (v && typeof extStore.delete === "function") await extStore.delete(key);
-            else if (v && typeof extStore.del === "function") await extStore.del(key);
+            if (!v) return null;
+            let removed;
+            if (typeof extStore.delete === "function") removed = await extStore.delete(key);
+            else if (typeof extStore.del === "function") removed = await extStore.del(key);
+            const confirmedRemoved =
+              removed === true || (typeof removed === "number" && Number.isFinite(removed) && removed > 0);
+            if (!confirmedRemoved) return null;
             return v;
           })();
       if (!rec || rec.exp <= now) return null;
@@ -644,7 +943,12 @@ function createVeilBreakMiddleware(options = {}) {
     const getTrustInfo = () => {
       if (!_trustCache) {
         const remoteRaw = String(req?.socket?.remoteAddress || req?.ip || "").trim();
-        const expressTrustsProxy = Boolean(req?.app && typeof req.app.get === "function" && req.app.get("trust proxy"));
+        const expressTrustVal = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy") : false;
+        const expressTrustFn = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy fn") : null;
+        const expressTrustsProxy = Boolean(
+          expressTrustVal &&
+            (typeof expressTrustFn !== "function" || (remoteRaw && expressTrustFn(remoteRaw, 0)))
+        );
         const remoteInTrustedProxies = Boolean(remoteRaw && trustedProxies.size > 0 && trustedProxies.has(remoteRaw));
         const fromTrustedProxy = trustedProxies.size > 0 ? remoteInTrustedProxies : expressTrustsProxy;
         _trustCache = { expressTrustsProxy, remoteInTrustedProxies, fromTrustedProxy };
@@ -735,13 +1039,16 @@ function createVeilBreakMiddleware(options = {}) {
       return false;
     }
 
-    // Strict cross-origin CORS preflight OPTIONS exemption (only parsed when method === OPTIONS with non-empty ACRM)
-    if (req.method === "OPTIONS" && Boolean(String(req.headers?.["access-control-request-method"] || "").trim())) {
+    // Strict cross-origin CORS preflight OPTIONS exemption (requires a valid RFC 9110 HTTP method token in ACRM)
+    const rawPreAcrm = req.headers?.["access-control-request-method"];
+    const preAcrm = typeof rawPreAcrm === "string" ? rawPreAcrm.trim() : "";
+    const validPreAcrm = preAcrm.length > 0 && preAcrm.length <= 64 && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(preAcrm);
+    if (req.method === "OPTIONS" && validPreAcrm) {
       const { fromTrustedProxy } = getTrustInfo();
       const preOriginHost = parseHttpOriginHost(req.headers?.["origin"]);
       const preHost = normalizeHostDefaultPort(req.headers?.["host"]);
       const preXfhFirst = fromTrustedProxy
-        ? normalizeHostDefaultPort(String(req.headers?.["x-forwarded-host"] || "").split(",")[0] || "")
+        ? normalizeHostDefaultPort(String(req.headers?.["x-forwarded-host"] || "").split(",", 1)[0] || "")
         : "";
       const preUa = String(req.headers?.["user-agent"] || "");
       const cliPre = isAutomationOrCliUa(req.headers);
@@ -751,6 +1058,8 @@ function createVeilBreakMiddleware(options = {}) {
         !crawlerPre &&
         ((() => { const preCm = /Chrome\/(\d+)/i.exec(preUa); return Boolean(preCm && Number(preCm[1]) >= 80); })() ||
           (() => { const preFm = /Firefox\/(\d+)/i.exec(preUa); return Boolean(preFm && Number(preFm[1]) >= 90); })());
+      const effFetchMetaPre = requireFetchMetadata && (explicitRequireFetchMetadata || isTrustworthyOriginRequest(req, fromTrustedProxy));
+      const preSfm = String(req.headers?.["sec-fetch-mode"] || "").trim().toLowerCase();
       const hasPreProxyLeak = PROXY_LEAK_HEADERS.some((h) => req.headers?.[h] !== undefined);
       const sameOriginPre = Boolean(preOriginHost && ((preHost && preOriginHost === preHost) || (preXfhFirst && preOriginHost === preXfhFirst)));
       const isCorsPreflight =
@@ -764,8 +1073,8 @@ function createVeilBreakMiddleware(options = {}) {
         !req.headers?.["x-rewrite-url"] &&
         !req.headers?.["x-http-method"] &&
         (!preModern ||
-          (String(req.headers?.["sec-fetch-mode"] || "").toLowerCase() === "cors" &&
-            (fromTrustedProxy || String(req.headers?.["connection"] || "").toLowerCase() !== "close"))) &&
+          (((!effFetchMetaPre && !preSfm) || preSfm === "cors") &&
+            (mode === "balanced" || fromTrustedProxy || String(req.headers?.["connection"] || "").toLowerCase() !== "close"))) &&
         !hasRequestBodyHeader(req.headers) &&
         !req.headers?.["x-http-method-override"] &&
         !req.headers?.["x-method-override"] &&
@@ -837,7 +1146,7 @@ function createVeilBreakMiddleware(options = {}) {
           const body = exposeDebugHeaders
             ? { ok: false, error: "VEILBREAK_DENIED", score: 6, threshold: verdict.threshold, reasons: [denyReason] }
             : { ok: false, error: "VEILBREAK_DENIED" };
-          sendJson(res, 403, body, {}, req.method === "HEAD", req);
+          sendJson(res, 403, body, { "X-VB-Denied": "1" }, req.method === "HEAD", req);
           return true;
         }
       }
@@ -878,7 +1187,8 @@ function createVeilBreakMiddleware(options = {}) {
         attest.s >= 0 &&
         attest.s <= 10_000 &&
         Number.isInteger(attest.f) &&
-        attest.f >= 0;
+        attest.f >= 0 &&
+        attest.f <= 0xffff;
       const nonceShapeOk = /^[A-Za-z0-9_-]{8,64}$/.test(nonce);
       if (overrideTargetsProtected || !attShapeOk || !nonceShapeOk) {
         skipStoreLookup = true;
@@ -962,7 +1272,7 @@ function createVeilBreakMiddleware(options = {}) {
     }
 
     if (verdict.blocked) {
-      const extraHdrs = {};
+      const extraHdrs = { "X-VB-Denied": "1" };
       if (retryTicketHint) extraHdrs["X-VB-Retry-Ticket"] = "1";
       // Hint Post-Redirect-Get recovery when a redirected GET re-sent a prior POST's consumed ticket
       if (
@@ -983,6 +1293,15 @@ function createVeilBreakMiddleware(options = {}) {
         : { ok: false, error: "VEILBREAK_DENIED" };
       sendJson(res, 403, body, extraHdrs, req.method === "HEAD", req);
       return true;
+    }
+
+    if (
+      !req[VB_PROXY_HANDOFF_SYM] &&
+      (req.method === "GET" || req.method === "HEAD") &&
+      String(req.headers?.["x-vb-handoff"] || "").trim() === "1" &&
+      Boolean(ticket || req.headers?.["x-vb-attest"])
+    ) {
+      installCrossOriginHandoffInterceptor(req, res, fromTrustedProxy);
     }
 
     if (typeof next === "function") next();
@@ -1198,7 +1517,7 @@ function isStaticSubresourceProbe(req, { blockAiCrawlers = true, fromTrustedProx
   const p = pathname || normalizePathname(req.url || "/");
   // Allow extensionless same-origin/same-site media/font/style routes (e.g., Next.js /_next/image) including Safari < 16.4 via Accept inference,
   // because isAllowedStaticMime strictly binds upstream MIME to the exact dest!
-  const effDest = inferStaticDest(headers, sfd, claimsModern);
+  const effDest = inferStaticDest(headers, sfd, claimsModern && requireFetchMeta);
   const allowExtensionlessMedia =
     EXTENSIONLESS_MEDIA_DESTS.has(effDest) && (!sfs || sfs === "same-origin" || sfs === "same-site");
   if (!STATIC_ASSET_EXT_RE.test(p) && !p.endsWith("/manifest.json") && !VITE_DEV_PREFIX_RE.test(p) && !allowExtensionlessMedia) {
@@ -1357,6 +1676,7 @@ function createVeilBreakServer(options = {}) {
     let htmlBootstrapProbe = false;
     let staticAssetProbe = false;
     let cachedReqNormPath = "";
+    let cachedReqFetchMeta = middleware.preset.requireFetchMetadata;
     if (
       rootProtected &&
       mode !== "off" &&
@@ -1383,6 +1703,7 @@ function createVeilBreakServer(options = {}) {
         const reqFetchMeta =
           middleware.preset.requireFetchMetadata &&
           (options.requireFetchMetadata === true || isTrustworthyOriginRequest(req, fromTp));
+        cachedReqFetchMeta = reqFetchMeta;
         htmlBootstrapProbe = isHtmlBootstrapNavigation(req, {
           blockAiCrawlers: middleware.preset.blockAiCrawlers,
           fromTrustedProxy: fromTp,
@@ -1401,6 +1722,7 @@ function createVeilBreakServer(options = {}) {
       }
     }
 
+    req[VB_PROXY_HANDOFF_SYM] = true;
     const middlewareStep = (htmlBootstrapProbe || staticAssetProbe) ? Promise.resolve(false) : Promise.resolve(middleware(req, res));
 
     middlewareStep
@@ -1430,8 +1752,26 @@ function createVeilBreakServer(options = {}) {
         delete fwdHeaders["x-method-override"];
         delete fwdHeaders["x-http-method"];
         fwdHeaders.host = targetUrl.host;
-        const remoteIp = normalizeIp(req.socket?.remoteAddress || "");
-        if (remoteIp) {
+        const remoteRawFwd = String(req.socket?.remoteAddress || "").trim();
+        const peerTrusted = Boolean(remoteRawFwd && trustedProxies.size > 0 && trustedProxies.has(remoteRawFwd));
+        const remoteIp = normalizeIp(remoteRawFwd);
+        if (!peerTrusted) {
+          for (const k of Object.keys(fwdHeaders)) {
+            const kl = k.toLowerCase();
+            if (
+              kl === "x-forwarded-for" ||
+              kl === "x-forwarded-host" ||
+              kl === "x-forwarded-proto" ||
+              kl === "x-real-ip" ||
+              kl === "forwarded"
+            ) {
+              delete fwdHeaders[k];
+            }
+          }
+          if (remoteIp) {
+            fwdHeaders["x-forwarded-for"] = remoteIp;
+          }
+        } else if (remoteIp) {
           fwdHeaders["x-forwarded-for"] = fwdHeaders["x-forwarded-for"]
             ? `${fwdHeaders["x-forwarded-for"]}, ${remoteIp}`
             : remoteIp;
@@ -1476,7 +1816,7 @@ function createVeilBreakServer(options = {}) {
                   const cmS = /Chrome\/(\d+)/i.exec(reqUaStatic);
                   const fmS = !cmS ? /Firefox\/(\d+)/i.exec(reqUaStatic) : null;
                   const modernS = Boolean((cmS && Number(cmS[1]) >= 80) || (fmS && Number(fmS[1]) >= 90));
-                  return inferStaticDest(req.headers, reqSfdRaw, modernS);
+                  return inferStaticDest(req.headers, reqSfdRaw, modernS && cachedReqFetchMeta);
                 })()
               : reqSfdRaw;
             const reqPathForMime = staticAssetProbe ? (cachedReqNormPath || normalizePathname(req.url || "/")) : "";
@@ -1513,7 +1853,7 @@ function createVeilBreakServer(options = {}) {
               const errBody = exposeDebugHeaders
                 ? { ok: false, error: "VEILBREAK_DENIED", reasons: ["ATTEST_REQUIRED"] }
                 : { ok: false, error: "VEILBREAK_DENIED" };
-              sendJson(res, 403, errBody);
+              sendJson(res, 403, errBody, { "X-VB-Denied": "1" });
               upRes.destroy();
               return;
             }
@@ -1548,6 +1888,43 @@ function createVeilBreakServer(options = {}) {
               return;
             }
             const outHeaders = stripHopByHop(upRes.headers);
+            // Translate cross-origin 3xx redirects on attested GET/HEAD handoff-capable requests into credential-free 200 X-VB-Handoff-URL responses
+            // AFTER filtering hop-by-hop headers so connection-scoped `Location` fields never become browser handoff instructions.
+            if (
+              req.veilBreak &&
+              !req.veilBreak.blocked &&
+              (req.method === "GET" || req.method === "HEAD") &&
+              String(req.headers["x-vb-handoff"] || "").trim() === "1" &&
+              Boolean(req.headers["x-vb-ticket"] || req.headers["x-vb-attest"]) &&
+              HANDOFF_REDIRECT_CODES.has(statusCode) &&
+              outHeaders["location"]
+            ) {
+              const remoteRawProxy = String(req?.socket?.remoteAddress || req?.ip || "").trim();
+              const fromTpProxy = Boolean(remoteRawProxy && trustedProxies.size > 0 && trustedProxies.has(remoteRawProxy));
+              const handoffUrl = resolveCrossOriginHandoffUrl(req, outHeaders["location"], fromTpProxy);
+              if (handoffUrl) {
+                responded = true;
+                const hoHeaders = {};
+                let existingVary = undefined;
+                for (const k of Object.keys(outHeaders)) {
+                  const kl = k.toLowerCase();
+                  if (kl === "vary") {
+                    existingVary = outHeaders[k];
+                    continue;
+                  }
+                  if (isHandoffStripHeader(kl) || kl === "cache-control" || kl === "x-vb-handoff-url") continue;
+                  hoHeaders[k] = outHeaders[k];
+                }
+                hoHeaders["x-vb-handoff-url"] = handoffUrl;
+                hoHeaders["cache-control"] = "no-store";
+                hoHeaders["vary"] = appendVaryToken(existingVary, "X-VB-Handoff");
+                hoHeaders["content-length"] = "0";
+                res.writeHead(200, hoHeaders);
+                res.end();
+                upRes.destroy();
+                return;
+              }
+            }
             const canHaveBody = req.method !== "HEAD" && statusCode !== 204 && statusCode !== 304;
 
             if (injectGate && canHaveBody && isHtmlMime) {
@@ -1670,12 +2047,18 @@ function createVeilBreakServer(options = {}) {
     server,
     mode,
     listen(port = 8080, host = "127.0.0.1") {
+      const rawHost = String(host || "127.0.0.1").trim() || "127.0.0.1";
+      const listenHost =
+        rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+      const urlHost = listenHost.includes(":") ? `[${listenHost}]` : listenHost;
       return new Promise((resolve, reject) => {
         const onErr = (err) => reject(err);
         server.once("error", onErr);
-        server.listen(port, host, () => {
+        server.listen(port, listenHost, () => {
           server.removeListener("error", onErr);
-          resolve(`http://${host}:${server.address().port}`);
+          const addr = server.address();
+          const boundPort = addr && typeof addr === "object" ? addr.port : port;
+          resolve(`http://${urlHost}:${boundPort}`);
         });
       });
     },

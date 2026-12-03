@@ -21,6 +21,7 @@ export interface VeilBreakFlags {
 }
 
 export const PROXY_LEAK_HEADERS: readonly string[];
+export const CLEAN_ASCII_PATH_RE: RegExp;
 export const FLAG: Readonly<VeilBreakFlags>;
 
 export interface VeilBreakInteraction {
@@ -96,23 +97,63 @@ export interface VeilBreakHandshakeProof {
   d: string;
 }
 
+export interface VeilBreakHeaderEvaluation {
+  reasons: string[];
+  score: number;
+  uaLinux: boolean;
+  uaWin: boolean;
+  uaMac: boolean;
+}
+
+export type CompiledProtectedPathRule =
+  | { kind: "regex"; regex: RegExp }
+  | { kind: "wild" }
+  | { kind: "prefix"; lower: string; prefix: string };
+
+export type CompiledProtectedPathRules = CompiledProtectedPathRule[] & { matchAll: boolean };
+
 export function decodeFlags(flags: number): string[];
 export { normalizeMode, resolvePreset } from "./presets.js";
 export function thresholdForMode(mode?: VeilBreakMode | (string & {})): number;
 export function sha256Hex(input: Buffer | ArrayBufferView | string): string;
 export function isAutomationOrCliUa(headers?: Record<string, string | string[] | undefined>): boolean;
 export function isAiCrawlerRequest(headers?: Record<string, string | string[] | undefined>): boolean;
+export function checkUnprotectedCrawlerOrCli(
+  headers?: Record<string, string | string[] | undefined> | null,
+  blockAiCrawlers?: boolean
+): { crawlerHit: boolean; cliHit: boolean };
+export function evaluateRequestHeaders(
+  headers?: Record<string, string | string[] | undefined> | null,
+  opts?: {
+    enforcing?: boolean;
+    requireFetchMetadata?: boolean;
+    blockAiCrawlers?: boolean;
+    expectedMethod?: string;
+    skipHeaderChecks?: boolean;
+    headersPrevalidated?: boolean;
+  }
+): VeilBreakHeaderEvaluation;
 export function verifyPowSolution(ticket: string, challenge: string, powNonce: string, difficulty: number): boolean;
 export function solvePowChallenge(ticket: string, challenge: string, difficulty: number): string;
 export function normalizePathname(rawUrl: string): string;
 export function stripSchemeAndAuthority(rawUrl: string): string;
 export function expandPathCandidates(rawUrl: string): string[];
-export function normalizeProtectedPaths(protectedPaths?: Array<string | RegExp>): Array<string | RegExp>;
-export function isProtectedPath(rawUrl: string, protectedPaths?: Array<string | RegExp>, preNormalized?: boolean): boolean;
+export function normalizeProtectedPaths(
+  protectedPaths?: Array<string | RegExp>
+): Array<string | RegExp> & { matchAll: boolean };
+export function compileProtectedPathRules(
+  protectedPaths?: Array<string | RegExp>
+): CompiledProtectedPathRules;
+export function isProtectedPath(
+  rawUrl: string,
+  protectedPaths?: ReadonlyArray<string | RegExp | CompiledProtectedPathRule>,
+  preNormalized?: boolean,
+  preCleanPath?: string | null
+): boolean;
 export function evaluateTelemetry(
   telemetry?: VeilBreakTelemetry,
   opts?: { mode?: VeilBreakMode; antiCdp?: boolean; allowDevTools?: boolean }
-): VeilBreakVerdict;
+): VeilBreakVerdict & { flags: number; platform: string; cdpActive: boolean };
 export function evaluateInteraction(interaction?: VeilBreakInteraction, opts?: { mode?: VeilBreakMode }): VeilBreakVerdict;
 export function buildAttestation(opts?: {
   mode?: VeilBreakMode;
@@ -161,4 +202,4 @@ export function verifyHandshakeProof(opts?: {
   antiCdp?: boolean;
   allowDevTools?: boolean;
   skipHeaderChecks?: boolean;
-}): VeilBreakVerdict;
+}): VeilBreakVerdict & { cdpActive: boolean };
