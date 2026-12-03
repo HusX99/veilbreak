@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: "en-US"
+tone_instructions: "Be direct, technical, and evidence-based. Cite exact line numbers and concrete failure scenarios rather than stylistic nitpicks."
+early_access: false
+enable_free_tier: true
+
+reviews:
+  profile: "assertive"
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+  poem: false
+  slop_detection:
+    enabled: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!**/node_modules/**"
+    - "!**/*.log"
+  path_instructions:
+    - path: "src/**/*.js"
+      instructions: "Zero external runtime dependencies (Node.js built-ins only). Verify fail-closed security defaults, CDP/headless/stealth-browser invariant checks, timing-safe cryptographic comparisons, prototype/header spoofing guards, and subpath modularity."
+    - path: "src/**/*.d.ts"
+      instructions: "Verify strict TypeScript declaration parity with runtime exports, subpath imports, and nullable/optional parameter handling under --strict --module nodenext."
+    - path: "test/**/*.js"
+      instructions: "Verify tests use Node built-in assert/test runner with real assertions, negative bypass tests, and no false-positive or Python dependencies."
+    - path: "benchmarks/**/*.js"
+      instructions: "Ensure zero Python references remain and benchmarks measure cleanly using Node.js without external dependencies."
+    - path: ".github/workflows/**/*.yml"
+      instructions: "Verify Node 20/22/24 CI steps, strict TypeScript checking, npm pack hygiene checks, least-privilege permissions, zero secrets.* in if: expressions, Trivy/gitleaks/Cosign/SLSA attestation integrity, and zero Python usage."
+    - path: ".circleci/**"
+      instructions: "Verify CircleCI v2.1 hybrid VM build-and-test and multi-distro package smoke matrix (Debian 13, Ubuntu 24.04, Fedora 42, Rocky 9, Alpine 3.21), SHA-256 verification of pinned tools, strict npm pack allowlist checks, and zero Python usage."
+    - path: "packaging/**"
+      instructions: "Verify version and SHA-256 parity with package.json and release SHA256SUMS.txt across nFPM (.deb/.rpm/.apk), Homebrew formula, Scoop manifest, and Arch AUR PKGBUILD; ensure Node.js >= 20 runtime constraints and clean installed file permissions."
+    - path: "Dockerfile"
+      instructions: "Verify multi-stage node:22-alpine build (npm run build:release) into a minimal non-root USER node runtime with /usr/local/bin/veilbreak, readable /usr/share/veilbreak assets and LICENSE, OCI labels, unused package managers stripped, and zero CRITICAL CVEs."
+    - path: "renovate.json"
+      instructions: "Verify valid Renovate schema, osvVulnerabilityAlerts enabled, weekly Monday schedule, and grouped PR rules for npm, GitHub Actions, and Docker images (debian, alpine, fedora, rockylinux, ubuntu, node)."
+  tools:
+    actionlint:
+      enabled: true
+    circleci:
+      enabled: true
+    gitleaks:
+      enabled: true
+    hadolint:
+      enabled: true
+    oxc:
+      enabled: true
+    shellcheck:
+      enabled: true
+    ruff:
+      enabled: false
+    pylint:
+      enabled: false
+    flake8:
+      enabled: false

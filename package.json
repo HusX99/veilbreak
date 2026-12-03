@@ -1,14 +1,60 @@
 {
   "name": "veilbreak",
-  "version": "2.0.0",
-  "description": "Zero-dependency universal anti-stealth & browser integrity gate — 14 cross-engine physics invariants, biomechanical click kinematics, <veil-break> Web Component, middleware, and Python verifier",
+  "version": "2.2.0",
+  "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate — 15 cross-engine invariants, active CDP fingerprinting, interaction kinematics, SRI, adjustable security presets, and middleware",
   "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./presets": {
+      "types": "./src/presets.d.ts",
+      "default": "./src/presets.js"
+    },
+    "./probes": {
+      "types": "./src/probes.d.ts",
+      "default": "./src/probes.js"
+    },
+    "./middleware": {
+      "types": "./src/middleware.d.ts",
+      "default": "./src/middleware.js"
+    },
+    "./browser-sdk": {
+      "types": "./src/browser-sdk.d.ts",
+      "default": "./src/browser-sdk.js"
+    },
+    "./nl": {
+      "types": "./src/nl.d.ts",
+      "default": "./src/nl.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/",
+    "bin/",
+    "docs/",
+    "assets/",
+    "LICENSE",
+    "README.md"
+  ],
   "bin": {
     "veilbreak": "./bin/veilbreak.js"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HusX99/veilbreak.git"
+  },
+  "homepage": "https://github.com/HusX99/veilbreak#readme",
+  "bugs": {
+    "url": "https://github.com/HusX99/veilbreak/issues"
+  },
   "scripts": {
     "test": "node --test test/veilbreak.test.js",
-    "demo": "node bin/veilbreak.js demo"
+    "demo": "node bin/veilbreak.js demo",
+    "bench": "node benchmarks/run_live_benchmark.js",
+    "build:release": "node scripts/build-release.js"
   },
   "engines": {
     "node": ">=20.0.0"

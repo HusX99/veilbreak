@@ -1,0 +1,297 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Linux Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Verify zero-dependency CLI, gate emitter, and standalone release bundle
+        run: |
+          node bin/veilbreak.js --help >/dev/null
+          node bin/veilbreak.js protect --help >/dev/null
+          node bin/veilbreak.js explain "block stealth browsers on http://localhost:3000 behind nginx" --json >/dev/null
+          npm run build:release
+          ./dist/veilbreak-cli.cjs --help >/dev/null
+          ./dist/veilbreak-cli.cjs explain "do not disable protection on http://[::1]:3000/v2" --json >/dev/null
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Verify strict npm tarball allowlist (even when dist/ exists on disk)
+        run: |
+          npm pack --dry-run
+          npm pack --dry-run --json | node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(0, "utf8"));
+            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
+            const files = (data[0]?.files || []).map((f) => String(f.path || ""));
+            if (files.length === 0) {
+              console.error("ERROR: npm pack produced zero files");
+              process.exit(1);
+            }
+            const bad = files.filter((p) => !allowRe.test(p));
+            if (bad.length > 0) {
+              console.error("ERROR: Disallowed file(s) leaked into npm tarball:", bad);
+              process.exit(1);
+            }
+          '
+          rm -rf dist
+
+      - name: Install TypeScript for strict declaration checks
+        run: npm install --no-save typescript @types/node
+
+      - name: Run Node.js test suite (with mandatory TypeScript consumer checks)
+        env:
+          CI_REQUIRE_TSC: "1"
+          NODE_VER: ${{ matrix.node }}
+        run: |
+          CG_ROOT="/sys/fs/cgroup/veilbreak_ci_${NODE_VER}_$$"
+          sudo mkdir -p "$CG_ROOT/runner"
+          sudo chown -R "$(id -u):$(id -g)" "$CG_ROOT"
+          echo $$ | sudo tee "$CG_ROOT/runner/cgroup.procs" >/dev/null
+          node -e 'require("./benchmarks/run_live_benchmark.js").assertLinuxContainmentReady()'
+          npm test
+
+      - name: Verify TypeScript declarations (root + all subpath exports)
+        run: |
+          trap 'rm -f .ci_typecheck.mts' EXIT
+          cat <<'EOF' > .ci_typecheck.mts
+          import * as root from "veilbreak";
+          import type { VeilBreakNaturalLanguagePlan } from "veilbreak/nl";
+          import {
+            FLAG,
+            CLEAN_ASCII_PATH_RE,
+            checkUnprotectedCrawlerOrCli,
+            compileProtectedPathRules,
+            evaluateRequestHeaders,
+            evaluateTelemetry,
+            isProtectedPath,
+            verifyAttestation,
+            verifyHandshakeProof,
+            sha256Hex,
+          } from "veilbreak/probes";
+          import { createVeilBreakMiddleware, createVeilBreakServer } from "veilbreak/middleware";
+          import { buildBrowserGateScript, buildPlaygroundHtml, type VeilBreakBrowserApi } from "veilbreak/browser-sdk";
+          import { resolvePreset } from "veilbreak/presets";
+          const plan: VeilBreakNaturalLanguagePlan = root.compileNaturalLanguage("block stealth browsers on http://[::1]:3000 behind nginx");
+          const preset = resolvePreset("balanced");
+          const bit: number = FLAG.WEBDRIVER_FLAG;
+          const cleanRe: RegExp = CLEAN_ASCII_PATH_RE;
+          const unprot = checkUnprotectedCrawlerOrCli({ "user-agent": "curl/8.0" }, true);
+          const rules = compileProtectedPathRules(["/api"]);
+          const hit: boolean = isProtectedPath("/api/v1", rules, true, "/api/v1");
+          const hdrEv = evaluateRequestHeaders({ "user-agent": "Mozilla/5.0" }, { enforcing: true });
+          const hash: string = sha256Hex(new Uint8Array([1, 2, 3]));
+          const ev = evaluateTelemetry({ webdriver: false, platform: "Linux x86_64" }, { mode: "observe" });
+          const evFlags: number = ev.flags;
+          const evPlat: string = ev.platform;
+          const evCdp: boolean = ev.cdpActive;
+          const v = verifyAttestation({ mode: "strict", headers: {}, attest: null });
+          const hs = verifyHandshakeProof({ mode: "strict", headers: {}, proof: null as unknown });
+          const hsCdp: boolean = hs.cdpActive;
+          const mw = createVeilBreakMiddleware({
+            mode: "strict",
+            trustProxy: null,
+            store: null,
+            onDetect: null,
+            antiCdp: false,
+          });
+          const srv = createVeilBreakServer({ target: "http://127.0.0.1:3000" });
+          const js: string = buildBrowserGateScript({
+            defaultMode: "observe",
+            antiCdp: false,
+            policyLocked: true,
+            _shareBaseRealm: false,
+          });
+          const pg: string = buildPlaygroundHtml({ mode: "strict", antiCdp: false, allowDevTools: true });
+          const apiRef: VeilBreakBrowserApi | null = null;
+          void plan; void preset; void bit; void cleanRe; void unprot; void hit; void hdrEv;
+          void hash; void evFlags; void evPlat; void evCdp; void v; void hsCdp; void mw; void srv; void js; void pg; void apiRef;
+          EOF
+          npx tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --types node .ci_typecheck.mts
+
+  package-linux:
+    name: Build Linux Packages (.deb/.rpm/.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build release bundle and Linux packages via nFPM v2.49.0
+        run: |
+          set -euo pipefail
+          npm run build:release
+          PKG_VER="$(node -p 'require("./package.json").version')"
+          grep -Eq "^version:[[:space:]]*\"?${PKG_VER}\"?$" packaging/nfpm.yaml
+
+          mkdir -p /tmp/nfpm
+          curl -fsSL -o /tmp/nfpm/nfpm_2.49.0_Linux_x86_64.tar.gz \
+            "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz"
+          echo "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7  /tmp/nfpm/nfpm_2.49.0_Linux_x86_64.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/nfpm/nfpm_2.49.0_Linux_x86_64.tar.gz -C /tmp/nfpm nfpm
+
+          mkdir -p pkg-out
+          /tmp/nfpm/nfpm package -f packaging/nfpm.yaml -p deb -t pkg-out/
+          /tmp/nfpm/nfpm package -f packaging/nfpm.yaml -p rpm -t pkg-out/
+          /tmp/nfpm/nfpm package -f packaging/nfpm.yaml -p apk -t pkg-out/
+          ls -la pkg-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veilbreak-linux-packages
+          path: pkg-out/
+          retention-days: 5
+          if-no-files-found: error
+
+  debian-13-package-check:
+    name: Debian 13 (.deb) Package Smoke Check
+    needs: package-linux
+    runs-on: ubuntu-latest
+    container:
+      image: debian:13-slim
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: veilbreak-linux-packages
+          path: pkg-out
+
+      - name: Install .deb and smoke-test CLI, explain, gate & probe exports
+        run: |
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ./pkg-out/veilbreak_*.deb
+          node -v
+          test -x /usr/bin/veilbreak
+          test -f /usr/share/veilbreak/veilbreak-gate.js
+          test -f /usr/share/veilbreak/veilbreak-gate.balanced.js
+          test -f /usr/share/veilbreak/SRI.txt
+          veilbreak --help | grep -q "VeilBreak v"
+          veilbreak explain "block stealth browsers on http://localhost:3000" --json | node -e '
+            const fs = require("node:fs");
+            const plan = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (!plan.ok || plan.intent !== "protect" || plan.options?.target !== "http://localhost:3000") {
+              console.error("Unexpected explain output:", plan);
+              process.exit(1);
+            }
+          '
+          veilbreak gate --json | node -e '
+            const fs = require("node:fs");
+            const gate = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (!gate.sri || !String(gate.sri).startsWith("sha384-")) {
+              console.error("Unexpected gate output:", gate);
+              process.exit(1);
+            }
+          '
+          node -e '
+            const vb = require("/usr/bin/veilbreak");
+            const clean = vb.evaluateTelemetry({ webdriver: false, platform: "Linux x86_64" }, { mode: "strict" });
+            const bot = vb.evaluateTelemetry({ webdriver: true, platform: "Linux x86_64" }, { mode: "strict" });
+            if (clean.blocked !== false || bot.blocked !== true) {
+              console.error("Unexpected probe evaluation:", { clean, bot });
+              process.exit(1);
+            }
+            console.log("Debian 13 .deb probe smoke OK:", { cleanScore: clean.score, botScore: bot.score });
+          '
+
+  windows-check:
+    name: Windows (windows-2025, Node 22)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build standalone release bundle & verify CLI on Windows
+        shell: pwsh
+        run: |
+          npm run build:release
+          node dist/veilbreak-cli.cjs --help | Out-Null
+          $plan = node dist/veilbreak-cli.cjs explain "block stealth browsers on http://localhost:3000" --json | ConvertFrom-Json
+          if (-not $plan.ok -or $plan.intent -ne "protect") { throw "Unexpected explain plan" }
+          $gate = node dist/veilbreak-cli.cjs gate --json | ConvertFrom-Json
+          if (-not ($gate.sri -like "sha384-*")) { throw "Unexpected gate SRI" }
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const lines = fs.readFileSync("dist/SHA256SUMS.txt", "utf8").trim().split(/\r?\n/);
+            for (const line of lines) {
+              const [expected, file] = line.trim().split(/\s+/);
+              const actual = crypto.createHash("sha256").update(fs.readFileSync("dist/" + file)).digest("hex");
+              if (actual !== expected) {
+                console.error("SHA256 mismatch for", file, { expected, actual });
+                process.exit(1);
+              }
+            }
+            console.log("Windows SHA256SUMS verified:", lines.length, "files");
+          '
+          Remove-Item -Recurse -Force dist
+
+      - name: Install TypeScript for declaration parity checks
+        run: npm install --no-save typescript @types/node
+
+      - name: Run core cross-platform VeilBreak tests on Windows
+        env:
+          CI_REQUIRE_TSC: "1"
+        shell: pwsh
+        run: node --test --test-name-pattern="^([1-9]|[1-3][0-9]|4[0-2]|76)\." test/veilbreak.test.js
+
+  macos-check:
+    name: macOS (macos-15, Node 22)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build standalone release bundle & verify CLI on macOS
+        run: |
+          set -euo pipefail
+          npm run build:release
+          ./dist/veilbreak-cli.cjs --help >/dev/null
+          ./dist/veilbreak-cli.cjs explain "block stealth browsers on http://localhost:3000" --json | node -e '
+            const fs = require("node:fs");
+            const plan = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (!plan.ok || plan.intent !== "protect") process.exit(1);
+          '
+          ./dist/veilbreak-cli.cjs gate --json | node -e '
+            const fs = require("node:fs");
+            const gate = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (!gate.sri || !String(gate.sri).startsWith("sha384-")) process.exit(1);
+          '
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+          rm -rf dist
+
+      - name: Install TypeScript for declaration parity checks
+        run: npm install --no-save typescript @types/node
+
+      - name: Run core cross-platform VeilBreak tests on macOS
+        env:
+          CI_REQUIRE_TSC: "1"
+        run: node --test --test-name-pattern='^([1-9]|[1-3][0-9]|4[0-2]|76)\.' test/veilbreak.test.js

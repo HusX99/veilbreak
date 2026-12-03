@@ -1,0 +1,47 @@
+# Maintainer: Houssem eddine Benazzi <husx99@users.noreply.github.com>
+# Arch Linux AUR binary package template — deterministic asset checksums match GitHub Release SHA256SUMS.txt
+pkgname=veilbreak-bin
+pkgver=2.2.0
+pkgrel=1
+pkgdesc="Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate"
+arch=('any')
+url="https://github.com/HusX99/veilbreak"
+license=('MIT')
+depends=('nodejs>=20')
+provides=('veilbreak')
+conflicts=('veilbreak')
+_release_url="https://github.com/HusX99/veilbreak/releases/download/v${pkgver}"
+source=(
+  "veilbreak-cli-${pkgver}.cjs::${_release_url}/veilbreak-cli.cjs"
+  "veilbreak-gate-${pkgver}.js::${_release_url}/veilbreak-gate.js"
+  "veilbreak-gate.balanced-${pkgver}.js::${_release_url}/veilbreak-gate.balanced.js"
+  "SRI-${pkgver}.txt::${_release_url}/SRI.txt"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/HusX99/veilbreak/v${pkgver}/LICENSE"
+  "README-${pkgver}.md::https://raw.githubusercontent.com/HusX99/veilbreak/v${pkgver}/README.md"
+)
+noextract=(
+  "veilbreak-cli-${pkgver}.cjs"
+  "veilbreak-gate-${pkgver}.js"
+  "veilbreak-gate.balanced-${pkgver}.js"
+  "SRI-${pkgver}.txt"
+  "LICENSE-${pkgver}"
+  "README-${pkgver}.md"
+)
+# Verified against https://github.com/HusX99/veilbreak/releases/download/v2.2.0/SHA256SUMS.txt
+sha256sums=(
+  'bf79e672bed00b09d56aa629e8308bdcb90b951602b01165b3d0a51cdf34ed09'
+  '70eb60d68a9a817e379292d240133a4abd2f06381f192391caef312742bd51bf'
+  '28936b16a383bc1b19d33b23f48d4ce9f2a79fb1ee3641bf907ea621bed32750'
+  'adaea2dc399763f6fe1852b47c1509369bf0ea97cd80f4a3f244f85bf2dd2ed1'
+  '868b19bb78b96ec4f9eb334659573ed41ae022350b02721c327c959e78c8dab7'
+  '402f9a9a630d4e126b1a2687c5f0380c16c90d3bc94ae981e480a9e008e9cae7'
+)
+
+package() {
+  install -Dm755 "${srcdir}/veilbreak-cli-${pkgver}.cjs" "${pkgdir}/usr/bin/veilbreak"
+  install -Dm644 "${srcdir}/veilbreak-gate-${pkgver}.js" "${pkgdir}/usr/share/veilbreak/veilbreak-gate.js"
+  install -Dm644 "${srcdir}/veilbreak-gate.balanced-${pkgver}.js" "${pkgdir}/usr/share/veilbreak/veilbreak-gate.balanced.js"
+  install -Dm644 "${srcdir}/SRI-${pkgver}.txt" "${pkgdir}/usr/share/veilbreak/SRI.txt"
+  install -Dm644 "${srcdir}/LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/README-${pkgver}.md" "${pkgdir}/usr/share/doc/veilbreak/README.md"
+}

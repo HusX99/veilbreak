@@ -1,6 +1,6 @@
 node_modules/
-__pycache__/
-*.pyc
 .DS_Store
 *.log
 downloaded_files/
+dist/
+*.tgz

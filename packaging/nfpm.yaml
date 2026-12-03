@@ -1,0 +1,65 @@
+# nFPM packaging specification for VeilBreak (Debian/Ubuntu .deb, Fedora/Rocky/RHEL .rpm, Alpine .apk)
+# Build locally (after `npm run build:release`):
+#   nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+#   nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
+#   nfpm package -f packaging/nfpm.yaml -p apk -t dist/
+name: "veilbreak"
+arch: "all"
+platform: "linux"
+version: "2.2.0"
+release: "1"
+section: "net"
+priority: "optional"
+maintainer: "Houssem eddine Benazzi <husx99@users.noreply.github.com>"
+vendor: "HusX99"
+homepage: "https://github.com/HusX99/veilbreak"
+license: "MIT"
+description: |
+  Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate.
+  Includes the standalone VeilBreak CLI (/usr/bin/veilbreak), strict and balanced browser
+  gate bundles with SHA-384 SRI digests (/usr/share/veilbreak), and documentation.
+
+depends:
+  - nodejs
+
+overrides:
+  deb:
+    depends:
+      - "nodejs (>= 20)"
+  rpm:
+    depends:
+      - "nodejs >= 20"
+  apk:
+    depends:
+      - "nodejs>=20"
+
+contents:
+  - src: ./dist/veilbreak-cli.cjs
+    dst: /usr/bin/veilbreak
+    file_info:
+      mode: 0755
+
+  - src: ./dist/veilbreak-gate.js
+    dst: /usr/share/veilbreak/veilbreak-gate.js
+    file_info:
+      mode: 0644
+
+  - src: ./dist/veilbreak-gate.balanced.js
+    dst: /usr/share/veilbreak/veilbreak-gate.balanced.js
+    file_info:
+      mode: 0644
+
+  - src: ./dist/SRI.txt
+    dst: /usr/share/veilbreak/SRI.txt
+    file_info:
+      mode: 0644
+
+  - src: ./LICENSE
+    dst: /usr/share/doc/veilbreak/LICENSE
+    file_info:
+      mode: 0644
+
+  - src: ./README.md
+    dst: /usr/share/doc/veilbreak/README.md
+    file_info:
+      mode: 0644
