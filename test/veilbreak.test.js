@@ -15795,12 +15795,13 @@ test("64. Pass-34 audit regressions (Fetch converted-options snapshot, sync Read
       });
       await new Promise((r) => srv.listen(0, "127.0.0.1", r));
       const port = srv.address().port;
+      const profDir64 = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "vb_p34_chrome_dom_"));
       try {
         const domOut = await new Promise((resolve, reject) => {
           execFile(
             chromeBin,
-            ["--headless=new", "--no-sandbox", "--disable-gpu", "--virtual-time-budget=5000", "--dump-dom", `http://127.0.0.1:${port}/ui/page.html`],
-            { encoding: "utf8", timeout: 15000 },
+            ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", `--user-data-dir=${profDir64}`, "--virtual-time-budget=5000", "--dump-dom", `http://127.0.0.1:${port}/ui/page.html`],
+            { encoding: "utf8", timeout: 30000 },
             (err, stdout, stderr) => (err ? reject(new Error(`${err.message}: ${stderr}`)) : resolve(stdout))
           );
         });
@@ -15813,6 +15814,7 @@ test("64. Pass-34 audit regressions (Fetch converted-options snapshot, sync Read
         assert.equal(parsed.absBaseHref, "https://cdn.example/assets/details.html", "Pass-34 #10: Explicit absolute <base href> MUST be preserved");
       } finally {
         await new Promise((r) => srv.close(r));
+        fsMod.rmSync(profDir64, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }
   });
@@ -18292,7 +18294,7 @@ test("72. Pass-42 regressions: Trusted Types native inner XHR HTML document path
         const port = srv.address().port;
         const ch = spawn(
           chromeBin,
-          ["--headless=new", "--no-sandbox", "--disable-gpu", `--user-data-dir=${profDir}`, `http://127.0.0.1:${port}/page`],
+          ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", `--user-data-dir=${profDir}`, `http://127.0.0.1:${port}/page`],
           { stdio: "ignore", detached: process.platform !== "win32" }
         );
         let launchErr = null;
@@ -18308,7 +18310,7 @@ test("72. Pass-42 regressions: Trusted Types native inner XHR HTML document path
         });
         try {
           let tm = null;
-          await Promise.race([reportP, launchFailP, new Promise((r) => { tm = setTimeout(r, 10000); })]);
+          await Promise.race([reportP, launchFailP, new Promise((r) => { tm = setTimeout(r, 30000); })]);
           if (tm) clearTimeout(tm);
           if (launchErr) throw new Error(`Chrome launch failed cleanly: ${launchErr.message}`);
           return { port, apiHits, seenAttested, chromeReport };
@@ -19762,7 +19764,7 @@ test("74. Pass-44 regressions: BOM XHR decode, redirect 403 retention, single-re
     const profDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "vb_p44_chrome_cors_"));
     const ch = spawn(
       chromeBin,
-      ["--headless=new", "--no-sandbox", "--disable-gpu", `--user-data-dir=${profDir}`, `http://127.0.0.1:${appPort}/page`],
+      ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", `--user-data-dir=${profDir}`, `http://127.0.0.1:${appPort}/page`],
       { stdio: "ignore", detached: process.platform !== "win32" }
     );
     let launchErr = null;
@@ -19774,7 +19776,7 @@ test("74. Pass-44 regressions: BOM XHR decode, redirect 403 retention, single-re
     });
     try {
       let tm = null;
-      await Promise.race([reportP, launchFailP, new Promise((r) => { tm = setTimeout(r, 10000); })]);
+      await Promise.race([reportP, launchFailP, new Promise((r) => { tm = setTimeout(r, 30000); })]);
       if (tm) clearTimeout(tm);
       if (launchErr) throw new Error(`Chrome launch failed cleanly: ${launchErr.message}`);
       assert.ok(report, "Pass-44 #6: Real Chrome CORS allow/deny handoff test MUST report outcome");

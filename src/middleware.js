@@ -479,46 +479,26 @@ function installCrossOriginHandoffInterceptor(req, res, fromTrustedProxy = false
         );
         let whRet;
         try {
-          if (Array.isArray(hdrsArg)) {
-            const outArr = [];
-            for (const [k, v] of entries) {
-              const kl = k.toLowerCase();
-              if (isHandoffStripHeader(kl) || kl === "cache-control" || kl === "vary" || kl === "x-vb-handoff-url") continue;
-              if (Array.isArray(v)) {
-                for (const item of v) outArr.push(k, item);
-              } else {
-                outArr.push(k, v);
-              }
+          const outHdrs = {};
+          const seenKeys = new Map();
+          for (const [k, v] of entries) {
+            const kl = k.toLowerCase();
+            if (isHandoffStripHeader(kl) || kl === "cache-control" || kl === "vary" || kl === "x-vb-handoff-url") continue;
+            const prevKey = seenKeys.get(kl);
+            if (prevKey !== undefined) {
+              const existing = outHdrs[prevKey];
+              const nextVals = Array.isArray(v) ? v : [v];
+              outHdrs[prevKey] = Array.isArray(existing) ? existing.concat(nextVals) : [existing, ...nextVals];
+            } else {
+              seenKeys.set(kl, k);
+              outHdrs[k] = Array.isArray(v) ? [...v] : v;
             }
-            outArr.push(
-              "X-VB-Handoff-URL", handoffUrl,
-              "Cache-Control", "no-store",
-              "Vary", mergedVary,
-              "Content-Length", "0"
-            );
-            whRet = origWriteHead.call(this, 200, outArr);
-          } else {
-            const outHdrs = {};
-            const seenKeys = new Map();
-            for (const [k, v] of entries) {
-              const kl = k.toLowerCase();
-              if (isHandoffStripHeader(kl) || kl === "cache-control" || kl === "vary" || kl === "x-vb-handoff-url") continue;
-              const prevKey = seenKeys.get(kl);
-              if (prevKey !== undefined) {
-                const existing = outHdrs[prevKey];
-                const nextVals = Array.isArray(v) ? v : [v];
-                outHdrs[prevKey] = Array.isArray(existing) ? existing.concat(nextVals) : [existing, ...nextVals];
-              } else {
-                seenKeys.set(kl, k);
-                outHdrs[k] = Array.isArray(v) ? [...v] : v;
-              }
-            }
-            outHdrs["X-VB-Handoff-URL"] = handoffUrl;
-            outHdrs["Cache-Control"] = "no-store";
-            outHdrs["Vary"] = mergedVary;
-            outHdrs["Content-Length"] = "0";
-            whRet = origWriteHead.call(this, 200, outHdrs);
           }
+          outHdrs["X-VB-Handoff-URL"] = handoffUrl;
+          outHdrs["Cache-Control"] = "no-store";
+          outHdrs["Vary"] = mergedVary;
+          outHdrs["Content-Length"] = "0";
+          whRet = origWriteHead.call(this, 200, outHdrs);
         } catch (err) {
           restoreBeforeCommit();
           throw err;
