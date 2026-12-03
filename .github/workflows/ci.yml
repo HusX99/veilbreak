@@ -62,7 +62,13 @@ jobs:
       - name: Run Node.js test suite (with mandatory TypeScript consumer checks)
         env:
           CI_REQUIRE_TSC: "1"
-        run: npm test
+        run: |
+          CG_ROOT="/sys/fs/cgroup/veilbreak_ci_${{ matrix.node }}_$$"
+          sudo mkdir -p "$CG_ROOT/runner"
+          sudo chown -R "$(id -u):$(id -g)" "$CG_ROOT"
+          echo $$ | sudo tee "$CG_ROOT/runner/cgroup.procs" >/dev/null
+          node -e 'require("./benchmarks/run_live_benchmark.js").assertLinuxContainmentReady()'
+          npm test
 
       - name: Verify TypeScript declarations (root + all subpath exports)
         run: |
