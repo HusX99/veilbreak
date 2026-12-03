@@ -1,0 +1,66 @@
+# CircleCI v2.1 configuration — adapted from official CircleCI Linux VM + Node.js template
+version: 2.1
+
+jobs:
+  build-and-test:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+
+      - run:
+          name: Ensure Node.js 22 LTS
+          command: |
+            export NVM_DIR="/opt/circleci/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+            nvm install 22
+            nvm alias default 22
+            echo 'export NVM_DIR="/opt/circleci/.nvm"' >> "$BASH_ENV"
+            echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"' >> "$BASH_ENV"
+
+      - run:
+          name: Build standalone release artifacts & verify npm tarball allowlist
+          command: |
+            node -v
+            npm run build:release
+            ./dist/veilbreak-cli.cjs --help >/dev/null
+            (cd dist && sha256sum -c SHA256SUMS.txt)
+            npm pack --dry-run
+            mkdir -p /tmp/veilbreak-artifacts
+            cp -a dist/. /tmp/veilbreak-artifacts/
+            rm -rf dist
+
+      - store_artifacts:
+          path: /tmp/veilbreak-artifacts
+          destination: veilbreak-release
+
+      - restore_cache:
+          keys:
+            - veilbreak-ts-v1-{{ arch }}
+
+      - run:
+          name: Install TypeScript compiler for strict consumer declaration checks
+          command: npm install --no-save typescript @types/node
+
+      - save_cache:
+          key: veilbreak-ts-v1-{{ arch }}
+          paths:
+            - node_modules
+
+      - run:
+          name: Run full test suite (with delegated cgroup v2 & strict TypeScript checks)
+          environment:
+            CI_REQUIRE_TSC: "1"
+          command: |
+            CG_ROOT="/sys/fs/cgroup/veilbreak_circleci_$$"
+            sudo mkdir -p "$CG_ROOT/runner"
+            sudo chown -R "$(id -u):$(id -g)" "$CG_ROOT"
+            echo $$ | sudo tee "$CG_ROOT/runner/cgroup.procs" >/dev/null
+            node -e 'require("./benchmarks/run_live_benchmark.js").assertLinuxContainmentReady()'
+            npm test
+
+workflows:
+  ci:
+    jobs:
+      - build-and-test
