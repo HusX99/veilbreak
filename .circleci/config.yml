@@ -15,9 +15,9 @@ jobs:
             export NVM_DIR="/opt/circleci/.nvm"
             [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
             nvm install 22
-            nvm alias default 22
-            echo 'export NVM_DIR="/opt/circleci/.nvm"' >> "$BASH_ENV"
-            echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"' >> "$BASH_ENV"
+            nvm use 22
+            NODE22_BIN="$(dirname "$(command -v node)")"
+            echo "export PATH=\"${NODE22_BIN}:\$PATH\"" >> "$BASH_ENV"
 
       - run:
           name: Build standalone release artifacts & verify npm tarball allowlist
