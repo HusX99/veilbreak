@@ -1,6 +1,29 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const { resolvePreset } = require("./presets.js");
+
+function normalizeAttestKey(secret) {
+  if (!secret) return null;
+  if (Buffer.isBuffer(secret)) {
+    return secret.length > 0 ? crypto.createHash("sha256").update(secret).digest() : null;
+  }
+  const s = String(secret).trim();
+  if (!s) return null;
+  return crypto.createHash("sha256").update(s, "utf8").digest();
+}
+
+function encodeXorKeyParts(keyBuf) {
+  if (!keyBuf || keyBuf.length !== 32) return null;
+  const mask = crypto.createHmac("sha256", keyBuf).update("VB_XOR_MASK_V1").digest();
+  const a = new Array(32);
+  const b = new Array(32);
+  for (let i = 0; i < 32; i++) {
+    a[i] = mask[i];
+    b[i] = keyBuf[i] ^ mask[i];
+  }
+  return { a, b };
+}
 
 const pkgVersion = (() => {
   try {
@@ -57,6 +80,8 @@ function buildBrowserGateScript({
   allowDevTools = undefined,
   unified = false,
   embedded = false,
+  stealthMode = false,
+  attestSecret = "",
   _shareBaseRealm = false,
   includeTicketPow = !unified,
   sri = false,
@@ -74,6 +99,9 @@ function buildBrowserGateScript({
     : "";
   const susClickTtl = Number.isFinite(userGestureWindowMs) && userGestureWindowMs > 1_500 ? Math.round(userGestureWindowMs) : 15_000;
   const isPolicyLocked = Boolean(policyLocked || unified || sri);
+  const isStealthMode = Boolean(stealthMode);
+  const _attestKeyBuf = normalizeAttestKey(attestSecret);
+  const _attestKeyParts = _attestKeyBuf ? encodeXorKeyParts(_attestKeyBuf) : null;
   const needFullPathAndPow = !unified || Boolean(includeTicketPow);
   const omitFallbackSha256 = Boolean(unified && embedded && !needFullPathAndPow);
   const rules = serializeRulesForScript(
@@ -186,6 +214,7 @@ function buildBrowserGateScript({
       createElFn = cEl; appendFn = app;
       if (!isNativeNamed(createElFn, "createElement") || !isNativeNamed(appendFn, "appendChild") || (_eAS && !isNativeNamed(_eAS, "attachShadow"))) return fail();
       frame = _ra(createElFn, document, ["iframe"]);
+      if (_eSA && isNativeNamed(_eSA, "setAttribute")) _ra(_eSA, frame, ["sandbox", "allow-same-origin"]);
       if (_eAS) {
         host = _ra(createElFn, document, ["div"]);
         const sd = _oc(null); sd.mode = "closed";
@@ -252,6 +281,7 @@ function buildBrowserGateScript({
   const _St = String;
   const _U8 = Uint8Array;
   const _I32 = Int32Array;
+  const _DV = DataView;
   const _mA = _Math.abs;
   const _mF = _Math.floor;
   const _mR = _Math.round;
@@ -434,6 +464,7 @@ function buildBrowserGateScript({
   const _q8 = _gp(_qh, "documentElement");
   const _qo = _gp(_iP, "contentWindow");
   const _eG = _qb ? _qb.getAttribute : null;
+  const _eSA = _mp(_qb, "setAttribute");
   const _eAS = _mp(_qb, "attachShadow");
   const _qp = _mp(_qb, "remove");
   const _isTrustedGet = _gp(_Ev && _Ev.prototype, "isTrusted");
@@ -496,6 +527,9 @@ function buildBrowserGateScript({
   const B_T = _q9(scriptEl, "data-vb-bridge") || "";
   const _vg = _q9(scriptEl, "data-unified");
   const UNIFIED_MODE = ${escapeInlineJson(Boolean(unified))} || (_vg !== null && /^(true|1)$/i.test(String(_vg).trim()));
+  const STEALTH_MODE = ${escapeInlineJson(isStealthMode)};
+  const _AK_A = ${_attestKeyParts ? escapeInlineJson(_attestKeyParts.a) : "null"};
+  const _AK_B = ${_attestKeyParts ? escapeInlineJson(_attestKeyParts.b) : "null"};
   let _pG = false;
 
   // Fail-closed pre-existing global & customElement check (runs in BOTH standalone AND embedded unified bundles!)
@@ -678,7 +712,23 @@ function buildBrowserGateScript({
   async function sha256Hex(str){
     if(_qq&&_sD){try{const box=await new _NP((res,rej)=>{(async()=>{try{const b=_oc(null);b.v=await _ra(_sD,_qq,["SHA-256",_qg(str)]);res(b);}catch(e){rej(e);}})();});return toHex(box.v);}catch{}}
     return typeof __PS_SHA256_HEX__==="function"?__PS_SHA256_HEX__(str):sha256FallbackHex(str);
-  }` + (!needFullPathAndPow ? `
+  }` + (!_attestKeyParts ? "" : `
+  function hexToU8(hx){const o=new _U8(hx.length>>1);for(let i=0;i<o.length;i++){const c1=hx.charCodeAt(i*2),c2=hx.charCodeAt(i*2+1);const n1=c1<=57?c1-48:(c1<=70?c1-55:c1-87),n2=c2<=57?c2-48:(c2<=70?c2-55:c2-87);o[i]=(n1<<4)|n2;}return o;}
+  async function sha256Bytes(u8){
+    if(_qq&&_sD){try{const box=await new _NP((res,rej)=>{(async()=>{try{const b=_oc(null);b.v=await _ra(_sD,_qq,["SHA-256",u8]);res(b);}catch(e){rej(e);}})();});return new _U8(box.v);}catch{}}
+    if(typeof __PS_SHA256_BYTES_HEX__==="function")return hexToU8(__PS_SHA256_BYTES_HEX__(u8));
+    ${omitFallbackSha256 ? 'return new _U8(32);' : 'const padLen=((u8.length+9+63)>>6)<<6,m=new _U8(padLen);for(let i=0;i<u8.length;i++)m[i]=u8[i];p256(m,u8.length);const w=s256C(m,padLen),out=new _U8(32);for(let i=0;i<8;i++){const v=w[i]>>>0;out[i*4]=(v>>>24)&255;out[i*4+1]=(v>>>16)&255;out[i*4+2]=(v>>>8)&255;out[i*4+3]=v&255;}return out;'}
+  }
+  async function hmacSha256Hex(key32,msgStr){
+    const msg=_qg(msgStr),inner=new _U8(64+msg.length);
+    for(let i=0;i<64;i++)inner[i]=(i<key32.length?key32[i]:0)^0x36;
+    for(let i=0;i<msg.length;i++)inner[64+i]=msg[i];
+    const ih=await sha256Bytes(inner),outer=new _U8(96);
+    for(let i=0;i<64;i++)outer[i]=(i<key32.length?key32[i]:0)^0x5c;
+    for(let i=0;i<32;i++)outer[64+i]=ih[i];
+    return toHex(await sha256Bytes(outer));
+  }
+  function concatU8(a,b){const o=new _U8(a.length+b.length);for(let i=0;i<a.length;i++)o[i]=a[i];for(let i=0;i<b.length;i++)o[a.length+i]=b[i];return o;}`) + `` + (!needFullPathAndPow ? `
   function solveTicketPow(){return "0";}` : `
   function hasLZ(words,bits){let rem=bits;for(let i=0;i<words.length&&rem>0;i++){const w=words[i]>>>0;if(rem>=32){if(w!==0)return false;rem-=32;}else return _mZ(w)>=rem;}return true;}
   const _POW_SCRATCH=new _U8(128),_B36_TMP=new _U8(12);
@@ -1110,6 +1160,7 @@ ${openBaseRealmCode}
     } catch {}
     finally { if (gl) try { const l = glE ? _ra(glE, gl, ["WEBGL_lose_context"]) : gl.getExtension("WEBGL_lose_context"); if (l) l.loseContext(); } catch {} }
 
+    let _rawAudBytes = null;
     try {
       if (_Oa && _setTimeout) {
         const ac = new _Oa(1, 512, 44100), buf = _oCB ? _ra(_oCB, ac, [1, 512, 44100]) : ac.createBuffer(1, 512, 44100), src = _oBS ? _ra(_oBS, ac, []) : ac.createBufferSource();
@@ -1118,7 +1169,14 @@ ${openBaseRealmCode}
         if (rnd) {
           if ((_ABf?.prototype && _gP(rnd) !== _ABf.prototype) || _ra(_hO, rnd, ["getChannelData"])) mkT();
           const ch = _aCD ? _ra(_aCD, rnd, [0]) : rnd.getChannelData(0);
-          let nz = 0; for (let i = 0; i < ch.length; i++) if (_mA(ch[i]) > 1e-12) nz++;
+          let nz = 0;
+          const ab = new _U8(ch.length * 4), dv = new _DV(ab.buffer);
+          for (let i = 0; i < ch.length; i++) {
+            const v = ch[i];
+            if (_mA(v) > 1e-12) nz++;
+            dv.setFloat32(i * 4, v === 0 ? 0 : v, true);
+          }
+          _rawAudBytes = ab;
           d.silentAudioNonZeroSamples = nz;
           if (nz > 0) { sc += 2; fl |= 4; rs.push("SILENT_AUDIO_SYNTHETIC_NOISE"); }
         }
@@ -1199,7 +1257,7 @@ ${openBaseRealmCode}
     d.cdpRuntimeEnable = false; d.probeMs = _mMx(0, _mMn(60_000, _mR(_pN() - t0)));
     if ((!cPo() || d.nativeFunctionTampered) && (fl & 1024) === 0) { mkT(); sc += 4; fl |= 1024; rs.push("NATIVE_FUNCTION_TAMPERED"); }
     const out = _oc(null);
-    out.score = sc; out.flags = fl; out.platform = d.platform; out.reasons = rs; out.details = d; out.swGl = swGl; out._gPb = _gPb; out.detPrivFarb = _v9; out._rF = _rF;
+    out.score = sc; out.flags = fl; out.platform = d.platform; out.reasons = rs; out.details = d; out.swGl = swGl; out._gPb = _gPb; out.detPrivFarb = _v9; out._rF = _rF; out._aud = _rawAudBytes; out._isSaf = isSaf; out._iGk = iGk;
     return out;
   }
 
@@ -1290,7 +1348,7 @@ ${openBaseRealmCode}
   }
 
   // Drop-in <veil-break mode="strict">...</veil-break> Closed Shadow DOM Web Component (React 18 reconnect-safe)
-  if (typeof customElements !== "undefined" && !customElements.get("veil-break")) {
+  if (!STEALTH_MODE && typeof customElements !== "undefined" && !customElements.get("veil-break")) {
     class VeilBreakElement extends HTMLElement {
       async connectedCallback() {
         if (this._vbDone) return;
@@ -1411,11 +1469,78 @@ ${openBaseRealmCode}
     if (!cPo() && (flags & 1024) === 0) { score += 4; flags |= 1024; }
     const ch = _ra(_sSl, stripPipes(challenge), [0, 64]), wr = _ra(_sSl, stripPipes(d0.webglRenderer), [0, 64]);
     const cdp = (d0.cdpRuntimeEnable || d0.automationGlobalArtifact || d0.webdriver || d0.freshIframeWebdriver) ? 1 : 0;
-    const wk = d0.workerOk ? 1 : 0, ms = Number.isFinite(d0.probeMs) ? _mMx(0, _mMn(60_000, _mR(d0.probeMs))) : 0;
+    const wk = d0.workerOk ? 1 : 0, ms = Number.isFinite(d0.probeMs) ? _mMx(0, _mMn(60_000, _mR(d0.probeMs))) : 0;` + (_attestKeyParts ? `
+    const k32 = new _U8(32);
+    for (let i = 0; i < 32; i++) k32[i] = (_AK_A[i] ^ _AK_B[i]) & 255;
+    const _xS = (a) => { let r = ""; for (let i = 0; i < a.length; i++) r += _St.fromCharCode(a[i] ^ 0x5a); return r; };
+    const sp = await sha256Bytes(_qg(_xS([12, 24, 5, 13, 110, 5, 9, 10, 31, 25, 38]) + ch));
+    let wc = "", wa = "", wg = "", wd = "";
+    if (!base.detPrivFarb && !base._rF) {
+      try {
+        const c = _dCE ? _ra(_dCE, document, ["canvas"]) : document.createElement("canvas");
+        c.width = c.height = 16;
+        const ctx = _cGC ? _ra(_cGC, c, ["2d"]) : c.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "rgb(" + (40 + (sp[0] % 176)) + "," + (40 + (sp[1] % 176)) + "," + (40 + (sp[2] % 176)) + ")";
+          if (_cFR) _ra(_cFR, ctx, [0, 0, 16, 16]); else ctx.fillRect(0, 0, 16, 16);
+          const im = _cGI ? _ra(_cGI, ctx, [0, 0, 16, 16]) : ctx.getImageData(0, 0, 16, 16);
+          if (im && im.data && im.data.length === 1024) {
+            wc = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg("C2D|" + ch + "|"), new _U8(im.data.buffer, im.data.byteOffset, 1024)))), [0, 32]);
+          }
+        }
+      } catch {}
+    }
+    if (base._aud && base._aud.length === 2048) {
+      try {
+        wa = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg("AUD|" + ch + "|"), base._aud))), [0, 32]);
+      } catch {}
+    }
+    if (!base._gPb) {
+      let glW = null, glEW = null;
+      try {
+        const c = _dCE ? _ra(_dCE, document, ["canvas"]) : document.createElement("canvas");
+        c.width = c.height = 16;
+        const g2 = _cGC ? _ra(_cGC, c, ["webgl2", { powerPreference: "default" }]) : c.getContext("webgl2", { powerPreference: "default" });
+        glW = g2 || (_cGC ? _ra(_cGC, c, ["webgl", { powerPreference: "default" }]) : c.getContext("webgl", { powerPreference: "default" }));
+        if (glW) {
+          const glR = g2 ? _gl2ReadPixels : _g1R;
+          glEW = g2 ? _g2E : _g1E;
+          glW.disable(glW.DITHER);
+          glW.clearColor((40 + (sp[3] % 176)) / 255, (40 + (sp[4] % 176)) / 255, (40 + (sp[5] % 176)) / 255, 1.0);
+          glW.clear(glW.COLOR_BUFFER_BIT);
+          const px = new _U8(1024);
+          if (glR) _ra(glR, glW, [0, 0, 16, 16, glW.RGBA, glW.UNSIGNED_BYTE, px]); else glW.readPixels(0, 0, 16, 16, glW.RGBA, glW.UNSIGNED_BYTE, px);
+          wg = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg("GL|" + ch + "|"), px))), [0, 32]);
+        }
+      } catch {}
+      finally { if (glW) try { const l = glEW ? _ra(glEW, glW, ["WEBGL_lose_context"]) : glW.getExtension("WEBGL_lose_context"); if (l) l.loseContext(); } catch {} }
+    }
+    if (!base._isSaf && !base._iGk) {
+      try {
+        const rt = document.documentElement || document.body;
+        const dpr = window.devicePixelRatio || 1, vvS = window.visualViewport && _isN(window.visualViewport.scale) ? window.visualViewport.scale : 1;
+        const rSt = rt && _isF(window.getComputedStyle) ? window.getComputedStyle(rt) : null;
+        const rZm = Boolean(_mA(vvS - 1) > 1e-3 || (rSt && rSt.transform && rSt.transform !== "none") || (rSt && rSt.zoom && _mA(parseFloat(rSt.zoom) - 1) > 1e-3));
+        if (_mA(dpr - _mR(dpr)) < 1e-6 && rt && !rZm) {
+          const lx = 12 + (sp[6] % 40), ly = 16 + (sp[7] % 40), lw = 64 + (sp[8] % 64), lh = 32 + (sp[9] % 48);
+          const dv = _dCE ? _ra(_dCE, document, ["div"]) : document.createElement("div"), s = dv.style;
+          s.all = "initial"; s.position = "fixed"; s.left = lx + "px"; s.top = ly + "px"; s.width = lw + "px"; s.height = lh + "px"; s.margin = s.padding = s.border = "0"; s.boxSizing = "border-box"; s.visibility = "hidden";
+          rt.appendChild(dv);
+          try {
+            const rc = dv.getBoundingClientRect();
+            wd = _ra(_sSl, await sha256Hex("DOM|" + ch + "|" + rc.left.toFixed(4) + "|" + rc.top.toFixed(4) + "|" + rc.width.toFixed(4) + "|" + rc.height.toFixed(4)), [0, 32]);
+          } finally { dv.remove(); }
+        }
+      } catch {}
+    }
+    const d = await hmacSha256Hex(k32, _xS([12, 24, 5, 18, 9, 5, 12, 110, 38]) + ch + "|" + score + "|" + flags + "|" + probe.platform + "|" + cdp + "|" + wr + "|" + wk + "|" + ms + "|" + wc + "|" + wa + "|" + wg + "|" + wd);
+    const out = _oc(null);
+    out.v = 4; out.ch = ch; out.s = score; out.f = flags; out.p = probe.platform; out.cdp = cdp; out.wr = wr; out.wk = wk; out.ms = ms; out.wc = wc; out.wa = wa; out.wg = wg; out.wd = wd; out.d = d;
+    return out;` : `
     const d = await sha256Hex("VB_HS_V3|" + ch + "|" + score + "|" + flags + "|" + probe.platform + "|" + cdp + "|" + wr + "|" + wk + "|" + ms);
     const out = _oc(null);
     out.v = 3; out.ch = ch; out.s = score; out.f = flags; out.p = probe.platform; out.cdp = cdp; out.wr = wr; out.wk = wk; out.ms = ms; out.d = d;
-    return out;
+    return out;`) + `
   }` + (unified ? "" : `
 
   const BH = ["content-encoding", "content-language", "content-location", "content-type"];
@@ -2746,7 +2871,7 @@ ${openBaseRealmCode}
       try { res = await verify({ mode: DM, antiCdp: _DC }); }
       catch { res = { ok: false, blocked: true, score: 6, threshold: tF(DM), mode: DM, reasons: ["VERIFY_ERROR"], details: {} }; }
       try {
-        window.__VEILBREAK_RESULT__ = res;
+        if (!STEALTH_MODE) window.__VEILBREAK_RESULT__ = res;
         if (res.blocked && res.score >= Math.max(4, res.threshold) && document.body) {
           const mk = (t, css, txt) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (txt) e.textContent = txt; return e; };
           const box = mk("div", "max-width:540px;padding:28px;border:1px solid #ef4444;border-radius:12px;background:#111827;");
@@ -2799,29 +2924,31 @@ ${openBaseRealmCode}
       _bridgeTampered = true;
     }
   }
-  try {
-    if (_SF) {
-      const _v13 = _SF("__VEILBREAK_INTERNAL__");
-      if (_ra(_hO, window, [_v13])) {
-        if (!_pG) {
-          _bridgeTampered = true;
-          try { _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
+  if (!STEALTH_MODE) {
+    try {
+      if (_SF) {
+        const _v13 = _SF("__VEILBREAK_INTERNAL__");
+        if (_ra(_hO, window, [_v13])) {
+          if (!_pG) {
+            _bridgeTampered = true;
+            try { _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
+          }
+        } else {
+          _dD(window, _v13, vbApi, false, false, false);
         }
-      } else {
-        _dD(window, _v13, vbApi, false, false, false);
+      }
+    } catch {
+      if (!_pG) {
+        _bridgeTampered = true;
+        try { if (_SF) _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
       }
     }
-  } catch {
-    if (!_pG) {
-      _bridgeTampered = true;
-      try { if (_SF) _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
-    }
-  }
-  try {
-    _dD(window, "VeilBreak", vbApi, false, false, true);
-  } catch {
-    if (!_pG) {
-      _bridgeTampered = true;
+    try {
+      _dD(window, "VeilBreak", vbApi, false, false, true);
+    } catch {
+      if (!_pG) {
+        _bridgeTampered = true;
+      }
     }
   }
   // Pre-warm hardware probes off the render-blocking <head> critical path (zero FCP stall while intrinsics & fetch/XHR are already locked!)

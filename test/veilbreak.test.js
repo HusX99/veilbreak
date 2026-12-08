@@ -21459,3 +21459,79 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
     }
   }
 });
+
+test("77. Keyed VB_HS_V4 hardware witnesses, Sec-CH-UA-Platform cross-check, stealthMode & uBOL sandbox fresh-realm", async () => {
+  const vm = require("node:vm");
+  const sec = "vb-v4-test-deployment-secret-0123456789abcdef";
+  const ch = "44c0076abbcfb2e31bf0c786ec208a08";
+  const winHdrs = makeBrowserHeaders({
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+    "sec-ch-ua-platform": '"Windows"',
+  });
+
+  // 1) Valid VB_HS_V4 proof passes with score 0
+  const validV4 = buildHandshakeProof({
+    mode: "strict",
+    challenge: ch,
+    telemetry: { platform: "Win32", webglRenderer: "ANGLE (NVIDIA, RTX 5070)" },
+    attestSecret: sec,
+  });
+  assert.equal(validV4.v, 4);
+  assert.equal(validV4.wc.length, 32);
+  assert.equal(validV4.wa.length, 32);
+  assert.equal(validV4.wg.length, 32);
+  assert.equal(validV4.wd.length, 32);
+  const okRes = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: validV4, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.blocked, false);
+  assert.equal(okRes.score, 0);
+
+  // 2) Legacy unkeyed V3 proof MUST be rejected when attestSecret is configured
+  const forgedV3 = buildHandshakeProof({ mode: "strict", challenge: ch, telemetry: { platform: "Win32", webglRenderer: "ANGLE (NVIDIA, RTX 5070)" } });
+  const v3Res = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: forgedV3, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(v3Res.blocked, true);
+  assert.ok(v3Res.reasons.includes("BROWSER_PROOF_INVALID"));
+
+  // 3) Corrupted hardware witness MUST fail BROWSER_WITNESS_MISMATCH even with s=0, f=0 and right secret
+  const badWit = buildHandshakeProof({
+    mode: "strict",
+    challenge: ch,
+    telemetry: { platform: "Win32" },
+    attestSecret: sec,
+    witnesses: { wc: "0".repeat(32), wa: validV4.wa, wg: "", wd: "" },
+  });
+  const badWitRes = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: badWit, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(badWitRes.blocked, true);
+  assert.ok(badWitRes.reasons.includes("BROWSER_WITNESS_MISMATCH"));
+
+  // 4) All-empty witnesses MUST fail BROWSER_WITNESS_REQUIRED in enforcing modes
+  const emptyWit = buildHandshakeProof({
+    mode: "strict",
+    challenge: ch,
+    telemetry: { platform: "Win32" },
+    attestSecret: sec,
+    witnesses: { wc: "", wa: "", wg: "", wd: "" },
+  });
+  const emptyWitRes = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: emptyWit, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(emptyWitRes.blocked, true);
+  assert.ok(emptyWitRes.reasons.includes("BROWSER_WITNESS_REQUIRED"));
+
+  // 5) Wrong attestSecret MUST fail BROWSER_PROOF_DIGEST_MISMATCH
+  const wrongSec = buildHandshakeProof({ mode: "strict", challenge: ch, telemetry: { platform: "Win32" }, attestSecret: "wrong-attacker-secret" });
+  const wrongRes = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: wrongSec, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(wrongRes.blocked, true);
+  assert.ok(wrongRes.reasons.includes("BROWSER_PROOF_DIGEST_MISMATCH"));
+
+  // 6) Sec-CH-UA-Platform vs proof.p contradiction MUST flag OS_PLATFORM_CONTRADICTION
+  const linuxChHdrs = makeBrowserHeaders({ "sec-ch-ua-platform": '"Linux"' });
+  const osLieRes = verifyHandshakeProof({ mode: "strict", headers: linuxChHdrs, proof: validV4, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(osLieRes.blocked, true);
+  assert.ok(osLieRes.reasons.includes("OS_PLATFORM_CONTRADICTION"));
+
+  // 7) Stealth browser SDK syntax, no plaintext secret, no VB_HS_V3 dead branch, and sandbox="allow-same-origin" present
+  const stealthJs = buildBrowserGateScript({ defaultMode: "strict", unified: true, embedded: true, stealthMode: true, attestSecret: sec });
+  new vm.Script(stealthJs);
+  assert.equal(stealthJs.includes(sec), false, "Stealth SDK MUST NOT embed plaintext attestSecret");
+  assert.equal(stealthJs.includes("VB_HS_V3|"), false, "Keyed VB_HS_V4 SDK MUST omit VB_HS_V3 literal");
+  assert.ok(stealthJs.includes("allow-same-origin"), "Fresh-realm iframe MUST apply sandbox='allow-same-origin' for extension isolation");
+});

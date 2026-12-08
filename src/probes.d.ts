@@ -85,7 +85,7 @@ export interface VeilBreakAttestation {
 }
 
 export interface VeilBreakHandshakeProof {
-  v: 3;
+  v: 3 | 4;
   ch: string;
   s: number;
   f: number;
@@ -94,6 +94,10 @@ export interface VeilBreakHandshakeProof {
   wr: string;
   wk: 0 | 1;
   ms: number;
+  wc?: string;
+  wa?: string;
+  wg?: string;
+  wd?: string;
   d: string;
 }
 
@@ -191,6 +195,8 @@ export function buildHandshakeProof(opts?: {
   allowDevTools?: boolean;
   workerOk?: boolean;
   probeMs?: number;
+  attestSecret?: Buffer | string;
+  witnesses?: { wc?: string; wa?: string; wg?: string; wd?: string } | null;
 }): VeilBreakHandshakeProof | null;
 export function verifyHandshakeProof(opts?: {
   mode?: VeilBreakMode;
@@ -201,5 +207,6 @@ export function verifyHandshakeProof(opts?: {
   blockAiCrawlers?: boolean;
   antiCdp?: boolean;
   allowDevTools?: boolean;
+  attestSecret?: Buffer | string;
   skipHeaderChecks?: boolean;
 }): VeilBreakVerdict & { cdpActive: boolean };

@@ -101,6 +101,68 @@ function sha256Hex(s) {
   return sha256Buf(s).toString("hex");
 }
 
+function normalizeAttestKey(secret) {
+  if (!secret) return null;
+  if (Buffer.isBuffer(secret)) {
+    return secret.length > 0 ? crypto.createHash("sha256").update(secret).digest() : null;
+  }
+  const s = String(secret).trim();
+  if (!s) return null;
+  return crypto.createHash("sha256").update(s, "utf8").digest();
+}
+
+function hmacSha256Hex(keyBuf, str) {
+  return crypto.createHmac("sha256", keyBuf).update(String(str), "utf8").digest("hex");
+}
+
+function deriveWitnessSpec(challenge) {
+  const ch = String(challenge || "").replace(/\|/g, "").slice(0, 64);
+  const h = crypto.createHash("sha256").update(`VB_W4_SPEC|${ch}`, "utf8").digest();
+  return {
+    c2d: [40 + (h[0] % 176), 40 + (h[1] % 176), 40 + (h[2] % 176)],
+    gl: [40 + (h[3] % 176), 40 + (h[4] % 176), 40 + (h[5] % 176)],
+    dom: [12 + (h[6] % 40), 16 + (h[7] % 40), 64 + (h[8] % 64), 32 + (h[9] % 48)],
+  };
+}
+
+function expectedCanvas2dWitness(challenge) {
+  const ch = String(challenge || "").replace(/\|/g, "").slice(0, 64);
+  const [r, g, b] = deriveWitnessSpec(ch).c2d;
+  const px = Buffer.allocUnsafe(16 * 16 * 4);
+  for (let i = 0; i < px.length; i += 4) {
+    px[i] = r;
+    px[i + 1] = g;
+    px[i + 2] = b;
+    px[i + 3] = 255;
+  }
+  return crypto.createHash("sha256").update(`C2D|${ch}|`, "utf8").update(px).digest("hex").slice(0, 32);
+}
+
+function expectedWebglClearWitness(challenge) {
+  const ch = String(challenge || "").replace(/\|/g, "").slice(0, 64);
+  const [r, g, b] = deriveWitnessSpec(ch).gl;
+  const px = Buffer.allocUnsafe(16 * 16 * 4);
+  for (let i = 0; i < px.length; i += 4) {
+    px[i] = r;
+    px[i + 1] = g;
+    px[i + 2] = b;
+    px[i + 3] = 255;
+  }
+  return crypto.createHash("sha256").update(`GL|${ch}|`, "utf8").update(px).digest("hex").slice(0, 32);
+}
+
+function expectedSilentAudioWitness(challenge) {
+  const ch = String(challenge || "").replace(/\|/g, "").slice(0, 64);
+  const zeros = Buffer.alloc(512 * 4);
+  return crypto.createHash("sha256").update(`AUD|${ch}|`, "utf8").update(zeros).digest("hex").slice(0, 32);
+}
+
+function expectedDomRectWitness(challenge) {
+  const ch = String(challenge || "").replace(/\|/g, "").slice(0, 64);
+  const [lx, ly, lw, lh] = deriveWitnessSpec(ch).dom;
+  return sha256Hex(`DOM|${ch}|${lx.toFixed(4)}|${ly.toFixed(4)}|${lw.toFixed(4)}|${lh.toFixed(4)}`).slice(0, 32);
+}
+
 function safeEqualHex(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length || a.length === 0) {
     return false;
@@ -1173,7 +1235,8 @@ function verifyAttestation({
 }
 
 /**
- * Builds a challenge-bound VB_HS_V3 browser integrity proof for unified ProxySnare handshakes.
+ * Builds a challenge-bound VB_HS_V3 (or keyed hardware-witnessed VB_HS_V4 when `attestSecret` is set)
+ * browser integrity proof for unified ProxySnare handshakes.
  */
 function buildHandshakeProof({
   mode = "strict",
@@ -1183,6 +1246,8 @@ function buildHandshakeProof({
   allowDevTools,
   workerOk = true,
   probeMs = 12,
+  attestSecret = "",
+  witnesses = null,
 } = {}) {
   const m = normalizeMode(mode);
   if (m === "off") return null;
@@ -1192,6 +1257,33 @@ function buildHandshakeProof({
   const cdp = ev.cdpActive ? 1 : 0;
   const wk = workerOk ? 1 : 0;
   const ms = Number.isFinite(probeMs) ? Math.max(0, Math.min(60_000, Math.round(probeMs))) : 0;
+  const keyBuf = normalizeAttestKey(attestSecret);
+  if (keyBuf) {
+    const wc = witnesses && typeof witnesses.wc === "string" ? witnesses.wc : expectedCanvas2dWitness(ch);
+    const wa = witnesses && typeof witnesses.wa === "string" ? witnesses.wa : expectedSilentAudioWitness(ch);
+    const wg = witnesses && typeof witnesses.wg === "string" ? witnesses.wg : expectedWebglClearWitness(ch);
+    const wd = witnesses && typeof witnesses.wd === "string" ? witnesses.wd : expectedDomRectWitness(ch);
+    const d = hmacSha256Hex(
+      keyBuf,
+      `VB_HS_V4|${ch}|${ev.score}|${ev.flags}|${ev.platform}|${cdp}|${wr}|${wk}|${ms}|${wc}|${wa}|${wg}|${wd}`
+    );
+    return {
+      v: 4,
+      ch,
+      s: ev.score,
+      f: ev.flags,
+      p: ev.platform,
+      cdp,
+      wr,
+      wk,
+      ms,
+      wc,
+      wa,
+      wg,
+      wd,
+      d,
+    };
+  }
   const d = sha256Hex(`VB_HS_V3|${ch}|${ev.score}|${ev.flags}|${ev.platform}|${cdp}|${wr}|${wk}|${ms}`);
   return {
     v: 3,
@@ -1208,7 +1300,7 @@ function buildHandshakeProof({
 }
 
 /**
- * Verifies a challenge-bound VB_HS_V3 proof submitted inside a ProxySnare `/handshake`
+ * Verifies a challenge-bound VB_HS_V3 / keyed VB_HS_V4 proof submitted inside a ProxySnare `/handshake`
  * (zero extra HTTP round trips per API call, while binding real browser probes into ECDH session minting).
  */
 function verifyHandshakeProof({
@@ -1220,6 +1312,7 @@ function verifyHandshakeProof({
   blockAiCrawlers,
   antiCdp,
   allowDevTools,
+  attestSecret = "",
   skipHeaderChecks = false,
   _preset = null,
   _headersPrevalidated = false,
@@ -1242,6 +1335,7 @@ function verifyHandshakeProof({
   const reasons = hdrEval.reasons;
   let score = hdrEval.score;
   const { uaLinux, uaWin, uaMac } = hdrEval;
+  const attestKey = normalizeAttestKey(attestSecret);
 
   let cdpActive = false;
   const expChal = String(expectedChallenge || "");
@@ -1254,12 +1348,19 @@ function verifyHandshakeProof({
     reasons.push("BROWSER_PROOF_INVALID");
     score += 6;
   } else {
-    const { v, ch, s, f, p: pRaw, cdp, wr: wrRaw, wk, ms, d } = proof;
+    const { v, ch, s, f, p: pRaw, cdp, wr: wrRaw, wk, ms, d, wc: wcRaw, wa: waRaw, wg: wgRaw, wd: wdRaw } = proof;
     const isOptStr = (x) => x === null || x === undefined || typeof x === "string";
+    const isWitnessVal = (x) => x === "" || (typeof x === "string" && /^[0-9a-f]{32}$/i.test(x));
     const chStr = typeof ch === "string" ? ch : "";
     const p = typeof pRaw === "string" ? pRaw : "";
     const wr = typeof wrRaw === "string" ? wrRaw : "";
     const dStr = typeof d === "string" ? d : "";
+    const wc = typeof wcRaw === "string" ? wcRaw.toLowerCase() : "";
+    const wa = typeof waRaw === "string" ? waRaw.toLowerCase() : "";
+    const wg = typeof wgRaw === "string" ? wgRaw.toLowerCase() : "";
+    const wd = typeof wdRaw === "string" ? wdRaw.toLowerCase() : "";
+    const expectedVersion = attestKey ? 4 : 3;
+    const witnessTypesOk = !attestKey || (isWitnessVal(wc) && isWitnessVal(wa) && isWitnessVal(wg) && isWitnessVal(wd));
     const validTypes =
       isOptStr(pRaw) &&
       isOptStr(wrRaw) &&
@@ -1267,7 +1368,8 @@ function verifyHandshakeProof({
       p.length <= 48 &&
       wr.length <= 64 &&
       chStr.length <= 64 &&
-      v === 3 &&
+      v === expectedVersion &&
+      witnessTypesOk &&
       typeof s === "number" && Number.isInteger(s) && s >= 0 && s <= 10_000 &&
       typeof f === "number" && Number.isInteger(f) && f >= 0 && f <= DEFINED_FLAG_MASK &&
       (cdp === 0 || cdp === 1) &&
@@ -1284,10 +1386,39 @@ function verifyHandshakeProof({
       reasons.push("BROWSER_PROOF_CHALLENGE_MISMATCH");
       score += 6;
     } else {
-      const expectedDigest = sha256Hex(`VB_HS_V3|${chStr}|${s}|${f}|${p}|${cdp}|${wr}|${wk}|${ms}`);
+      const expectedDigest = attestKey
+        ? hmacSha256Hex(attestKey, `VB_HS_V4|${chStr}|${s}|${f}|${p}|${cdp}|${wr}|${wk}|${ms}|${wc}|${wa}|${wg}|${wd}`)
+        : sha256Hex(`VB_HS_V3|${chStr}|${s}|${f}|${p}|${cdp}|${wr}|${wk}|${ms}`);
       if (!safeEqualHex(dStr.toLowerCase(), expectedDigest)) {
         reasons.push("BROWSER_PROOF_DIGEST_MISMATCH");
         score += 6;
+      }
+      if (attestKey) {
+        let verifiedWitnessCount = 0;
+        let witnessMismatch = false;
+        if (wc) {
+          if (!safeEqualHex(wc, expectedCanvas2dWitness(chStr))) witnessMismatch = true;
+          else verifiedWitnessCount += 1;
+        }
+        if (wa) {
+          if (!safeEqualHex(wa, expectedSilentAudioWitness(chStr))) witnessMismatch = true;
+          else verifiedWitnessCount += 1;
+        }
+        if (wg) {
+          if (!safeEqualHex(wg, expectedWebglClearWitness(chStr))) witnessMismatch = true;
+          else verifiedWitnessCount += 1;
+        }
+        if (wd) {
+          if (!safeEqualHex(wd, expectedDomRectWitness(chStr))) witnessMismatch = true;
+          else verifiedWitnessCount += 1;
+        }
+        if (witnessMismatch) {
+          reasons.push("BROWSER_WITNESS_MISMATCH");
+          score += 6;
+        } else if (enforcing && verifiedWitnessCount === 0) {
+          reasons.push("BROWSER_WITNESS_REQUIRED");
+          score += 6;
+        }
       }
       const autoCdpFlags = (f & (FLAG.WEBDRIVER_FLAG | FLAG.AUTOMATION_GLOBAL)) !== 0;
       const runtimeCdpFlag = (f & FLAG.CDP_RUNTIME_ENABLE) !== 0;
@@ -1302,10 +1433,17 @@ function verifyHandshakeProof({
         if (!reasons.includes(r)) reasons.push(r);
       }
       if (s >= threshold) reasons.push("BROWSER_INVARIANTS_FAILED");
+      const secChPlat = String((headers && (headers["sec-ch-ua-platform"] || headers["Sec-CH-UA-Platform"])) || "")
+        .replace(/"/g, "")
+        .trim()
+        .toLowerCase();
+      const chLinux = secChPlat === "linux";
+      const chWin = secChPlat === "windows";
+      const chMac = secChPlat === "macos";
       if (
-        (uaLinux && (p.startsWith("Win") || p === "MacIntel")) ||
-        (uaWin && (p.startsWith("Linux") || p === "MacIntel")) ||
-        (uaMac && (p.startsWith("Win") || p.startsWith("Linux")))
+        ((uaLinux || chLinux) && (p.startsWith("Win") || p === "MacIntel")) ||
+        ((uaWin || chWin) && (p.startsWith("Linux") || p === "MacIntel")) ||
+        ((uaMac || chMac) && (p.startsWith("Win") || p.startsWith("Linux")))
       ) {
         reasons.push("OS_PLATFORM_CONTRADICTION");
         score += 4;
@@ -1317,8 +1455,8 @@ function verifyHandshakeProof({
       // Server-side GPU / OS coherence check on reported WebGL renderer
       if (wr) {
         const gpuOsLie =
-          (uaWin && /Intel Iris OpenGL Engine|Apple GPU|Apple M\d/i.test(wr)) ||
-          ((uaLinux || uaMac) && /Direct3D11|D3D11|Direct3D9/i.test(wr));
+          ((uaWin || chWin) && /Intel Iris OpenGL Engine|Apple GPU|Apple M\d/i.test(wr)) ||
+          ((uaLinux || uaMac || chLinux || chMac) && /Direct3D11|D3D11|Direct3D9/i.test(wr));
         if (gpuOsLie) {
           reasons.push("WEBGL_HARDWARE_COHERENCE_LIE");
           score += 4;
@@ -1336,6 +1474,8 @@ function verifyHandshakeProof({
     reasons.includes("BROWSER_PROOF_INVALID") ||
     reasons.includes("BROWSER_PROOF_CHALLENGE_MISMATCH") ||
     reasons.includes("BROWSER_PROOF_DIGEST_MISMATCH") ||
+    reasons.includes("BROWSER_WITNESS_MISMATCH") ||
+    reasons.includes("BROWSER_WITNESS_REQUIRED") ||
     reasons.includes("AUTOMATION_UA_DENIED") ||
     reasons.includes("AI_CRAWLER_OR_SCRAPER_DENIED") ||
     reasons.includes("CROSS_SITE_REQUEST_DENIED") ||

@@ -686,6 +686,8 @@ function createVeilBreakMiddleware(options = {}) {
   const autoBlockPage = preset.autoBlockPage;
   const sri = preset.sri;
   const unified = Boolean(options.unified);
+  const stealthMode = Boolean(options.stealthMode);
+  const attestSecret = options.attestSecret || "";
   const enablePlayground = options.enablePlayground !== false;
   const exposeDebugHeaders = options.exposeDebugHeaders !== false;
   const trustedProxies = compileTrustedProxies(options.trustProxy);
@@ -712,6 +714,8 @@ function createVeilBreakMiddleware(options = {}) {
         antiCdp,
         allowDevTools,
         unified,
+        stealthMode,
+        attestSecret,
         includeTicketPow: options.includeTicketPow !== undefined ? Boolean(options.includeTicketPow) : !unified,
         sri,
         userGestureWindowMs: options.userGestureWindowMs,
@@ -1326,6 +1330,7 @@ function createVeilBreakMiddleware(options = {}) {
       blockAiCrawlers,
       antiCdp,
       allowDevTools,
+      attestSecret,
       ...opts,
       ...(hasPresetOverride ? {} : { _preset: preset }),
     });

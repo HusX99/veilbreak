@@ -23,6 +23,8 @@ export interface VeilBreakMiddlewareOptions {
   autoBlockPage?: boolean;
   sri?: boolean;
   unified?: boolean;
+  stealthMode?: boolean;
+  attestSecret?: Buffer | string;
   includeTicketPow?: boolean;
   userGestureWindowMs?: number;
   enablePlayground?: boolean;
@@ -66,6 +68,7 @@ export interface VeilBreakMiddleware {
     blockAiCrawlers?: boolean;
     antiCdp?: boolean;
     allowDevTools?: boolean;
+    attestSecret?: Buffer | string;
     skipHeaderChecks?: boolean;
   }): VeilBreakVerdict & { cdpActive: boolean };
 }
