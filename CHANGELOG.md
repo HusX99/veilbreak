@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to **VeilBreak** are documented in this file.
+This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **MIT License**.
+
+## [2.3.0] - 2026-12-09
+
+### Added
+- Parameterized **Hardness Profiles** (`relaxed`, `standard`, `strict`, `hardened`, `fortress`) with CLI flags (`--hardness`, `--ban-file`, `--ban-schedule`, `--ip-hard-threshold`, `--subnet-threshold`, `--tarpit-ms`) and progressive multi-trial rate limiting (`veilbreak/rate-limit`).
+- Persistent atomic (`0600`) disk-backed IP and `/24` / `/48` subnet ban ledger with anti-hammering ban extension and bounded-backoff persistence retry.
+- Keyed `VB_HS_V4` hardware witnesses (Canvas2D, WebGL, Audio, DOMRect), `stealthMode`, `silentReject`, `blockSoftwareWebgl`, and sandboxed fresh-realm iframe isolation.
+
+### Security
+- Fixed double-escaped native `SubtleCrypto.prototype.decrypt` regex inside the generated Web Worker probe (eliminating false `WORKER_REALM_CONTRADICTION` blocks in clean browsers).
+- Eliminated CWE-352 cross-site strike poisoning by rejecting cross-site/cross-origin denials without penalizing legitimate browser strike counters.
+- Added RFC 5952 IPv6 canonicalization for exact-IP and `/48` subnet keys, protected live IP bans from soft-failure eviction, separated trial-window expiry from ban-tier memory, and capped adaptive PoW escalation to match client/server solver budgets.
+- Applied `blockSoftwareWebgl` consistently in balanced mode, enforced case-insensitive `Sec-CH-UA-Platform` lookup across all verifier paths, and canonicalized V4 witnesses before signing.
+
+### Fixed
+- Added strict TypeScript `.d.ts` declarations for `blockSoftwareWebgl`, `silentReject`, `hardness`, string lockout schedules, and instance `verifyHandshakeProof` options.
+- Preserved `X-VB-Retry-Ticket` and `X-VB-Redirect-Get` headers on silent denials and required revalidation on `/gate.js` when the trial rate limiter is active.
+- Included all new hardness/rate-limit flags in CLI `explain` / `--dry-run` natural-language previews.
+
+## [2.2.0] - 2026-12-08
+
+### Added
+- 15 cross-engine browser invariants, Stage-2 biomechanical click kinematics, `<veil-break>` closed Shadow DOM component, `VB_HS_V3` proofs, and cross-distro packaging.

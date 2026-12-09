@@ -21359,7 +21359,7 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
       cwd: tmpDir,
       encoding: "utf8",
     });
-    assert.ok(isoHelp.includes("VeilBreak v2.2.0"));
+    assert.ok(isoHelp.includes(`VeilBreak v${require("../package.json").version}`));
     const sumsLines = fsMod
       .readFileSync(pathMod.join(relOutDir, "SHA256SUMS.txt"), "utf8")
       .trim()

@@ -31,7 +31,7 @@ All native Linux packages (`arch: all` / `noarch`) install the identical, self-c
 ### Debian 13 (Trixie) — `.deb` (Native Node.js 20+)
 
 ```bash
-VER=2.2.0
+VER=2.3.0
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak_${VER}-1_all.deb"
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/SHA256SUMS.txt"
 sha256sum -c --ignore-missing SHA256SUMS.txt
@@ -51,7 +51,7 @@ curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
 echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
   | sudo tee /etc/apt/sources.list.d/nodesource.list >/dev/null
 sudo apt-get update
-VER=2.2.0
+VER=2.3.0
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak_${VER}-1_all.deb"
 sudo apt-get install -y "./veilbreak_${VER}-1_all.deb"
 veilbreak --help
@@ -60,7 +60,7 @@ veilbreak --help
 ### Fedora 42+ — `.rpm` (Native Node.js 22)
 
 ```bash
-VER=2.2.0
+VER=2.3.0
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak-${VER}-1.noarch.rpm"
 sudo dnf install -y "./veilbreak-${VER}-1.noarch.rpm"
 veilbreak --help
@@ -72,7 +72,7 @@ Enable the official `nodejs:22` AppStream module before installing:
 
 ```bash
 sudo dnf module enable -y nodejs:22
-VER=2.2.0
+VER=2.3.0
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak-${VER}-1.noarch.rpm"
 sudo dnf install -y "./veilbreak-${VER}-1.noarch.rpm"
 veilbreak --help
@@ -81,7 +81,7 @@ veilbreak --help
 ### Alpine Linux 3.21+ — `.apk` (Native Node.js 22)
 
 ```bash
-VER=2.2.0
+VER=2.3.0
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak_${VER}-r1_noarch.apk"
 sudo apk add --allow-untrusted "./veilbreak_${VER}-r1_noarch.apk"
 veilbreak --help

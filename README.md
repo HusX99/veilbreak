@@ -9,7 +9,7 @@
 <h1 align="center">VeilBreak</h1>
 
 <p align="center">
-  <a href="#live-19-browser-benchmark"><img src="assets/badges/version.svg" alt="version: 2.2.0" /></a>
+  <a href="#live-19-browser-benchmark"><img src="assets/badges/version.svg" alt="version: 2.3.0" /></a>
   <a href="docs/invariants-and-threat-model.md"><img src="assets/badges/invariants.svg" alt="invariants: 15 + kinematics" /></a>
   <a href="#live-19-browser-benchmark"><img src="assets/badges/engines.svg" alt="engines: Chromium + Gecko" /></a>
   <a href="#quickstart"><img src="assets/badges/deps.svg" alt="deps: 0" /></a>
