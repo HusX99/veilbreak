@@ -6,3 +6,6 @@ dist/
 *.tgz
 bans.json
 *.bans.json
+
+# Local agent instructions (never commit)
+AGENT.md

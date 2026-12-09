@@ -21429,7 +21429,7 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
             'import * as root from "veilbreak";',
             'import { CLEAN_ASCII_PATH_RE, checkUnprotectedCrawlerOrCli, compileProtectedPathRules, evaluateRequestHeaders, evaluateTelemetry, isProtectedPath, verifyHandshakeProof } from "veilbreak/probes";',
             'import { createVeilBreakMiddleware } from "veilbreak/middleware";',
-            'import { createTrialRateLimiter, computeDynamicPowBits, DEFAULT_LOCKOUT_SCHEDULE_MS } from "veilbreak/rate-limit";',
+            'import { createTrialRateLimiter, computeDynamicPowBits, DEFAULT_LOCKOUT_SCHEDULE_MS, resolveHardnessProfile } from "veilbreak/rate-limit";',
             'import { buildBrowserGateScript, buildPlaygroundHtml, type VeilBreakBrowserApi } from "veilbreak/browser-sdk";',
             "const re: RegExp = root.CLEAN_ASCII_PATH_RE;",
             "const re2: RegExp = CLEAN_ASCII_PATH_RE;",
@@ -21443,14 +21443,18 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
             "const cdpBool: boolean = tel.cdpActive;",
             'const hs = verifyHandshakeProof({ mode: "strict", headers: {}, proof: null });',
             "const hsCdp: boolean = hs.cdpActive;",
-            'const mw = createVeilBreakMiddleware({ mode: "strict", trustProxy: null, store: null, onDetect: null, trialRateLimit: true });',
+            'const mw = createVeilBreakMiddleware({ mode: "strict", trustProxy: null, store: null, onDetect: null, trialRateLimit: true, silentReject: true, blockSoftwareWebgl: true, hardness: "strict" });',
+            'const mwVer = mw.verifyHandshakeProof({ blockSoftwareWebgl: true, headers: {}, proof: null });',
+            'const hp = resolveHardnessProfile("strict", { lockoutScheduleMs: "1m,5m" });',
             "const rl = createTrialRateLimiter({ maxTrialsPerWindow: 6 });",
             "const powB: number = computeDynamicPowBits(12, 2);",
             "const sched: readonly number[] = DEFAULT_LOCKOUT_SCHEDULE_MS;",
-            'const g: string = buildBrowserGateScript({ policyLocked: true, _shareBaseRealm: false });',
+            "// @ts-expect-error exported lockout schedule must remain readonly",
+            "DEFAULT_LOCKOUT_SCHEDULE_MS.push(1);",
+            'const g: string = buildBrowserGateScript({ policyLocked: true, _shareBaseRealm: false, blockSoftwareWebgl: true });',
             'const p: string = buildPlaygroundHtml({ mode: "strict", allowDevTools: true });',
             "const api: VeilBreakBrowserApi | null = null;",
-            "void re; void re2; void c; void hit; void hdr; void flagsNum; void platStr; void cdpBool; void hsCdp; void mw; void rl; void powB; void sched; void g; void p; void api;",
+            "void re; void re2; void c; void hit; void hdr; void flagsNum; void platStr; void cdpBool; void hsCdp; void mw; void mwVer; void hp; void rl; void powB; void sched; void g; void p; void api;",
           ].join("\n")
         );
         const tscRes = cpMod.spawnSync(tscBin, ["-p", pathMod.join(tmpTsc, "tsconfig.json")], {
@@ -21497,17 +21501,36 @@ test("77. Keyed VB_HS_V4 hardware witnesses, Sec-CH-UA-Platform cross-check, ste
   assert.equal(v3Res.blocked, true);
   assert.ok(v3Res.reasons.includes("BROWSER_PROOF_INVALID"));
 
-  // 3) Corrupted hardware witness MUST fail BROWSER_WITNESS_MISMATCH even with s=0, f=0 and right secret
+  // 3) Corrupted hardware witness MUST fail BROWSER_WITNESS_MISMATCH even with all other witnesses intact
   const badWit = buildHandshakeProof({
     mode: "strict",
     challenge: ch,
     telemetry: { platform: "Win32" },
     attestSecret: sec,
-    witnesses: { wc: "0".repeat(32), wa: validV4.wa, wg: "", wd: "" },
+    witnesses: { wc: "0".repeat(32), wa: validV4.wa, wg: validV4.wg, wd: validV4.wd },
   });
+  assert.equal(badWit.v, 4);
+  assert.equal(badWit.wc, "0".repeat(32));
   const badWitRes = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: badWit, expectedChallenge: ch, attestSecret: sec });
   assert.equal(badWitRes.blocked, true);
   assert.ok(badWitRes.reasons.includes("BROWSER_WITNESS_MISMATCH"));
+
+  // 3b) Uppercase witnesses MUST canonicalize to lowercase before signing and verify cleanly
+  const upperWit = buildHandshakeProof({
+    mode: "strict",
+    challenge: ch,
+    telemetry: { platform: "Win32", webglRenderer: "ANGLE (NVIDIA, RTX 5070)" },
+    attestSecret: sec,
+    witnesses: {
+      wc: validV4.wc.toUpperCase(),
+      wa: validV4.wa.toUpperCase(),
+      wg: validV4.wg.toUpperCase(),
+      wd: validV4.wd.toUpperCase(),
+    },
+  });
+  assert.equal(upperWit.wc, validV4.wc);
+  const upperRes = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: upperWit, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(upperRes.ok, true);
 
   // 4) All-empty witnesses MUST fail BROWSER_WITNESS_REQUIRED in enforcing modes
   const emptyWit = buildHandshakeProof({
@@ -21527,18 +21550,191 @@ test("77. Keyed VB_HS_V4 hardware witnesses, Sec-CH-UA-Platform cross-check, ste
   assert.equal(wrongRes.blocked, true);
   assert.ok(wrongRes.reasons.includes("BROWSER_PROOF_DIGEST_MISMATCH"));
 
-  // 6) Sec-CH-UA-Platform vs proof.p contradiction MUST flag OS_PLATFORM_CONTRADICTION
-  const linuxChHdrs = makeBrowserHeaders({ "sec-ch-ua-platform": '"Linux"' });
+  // 6) Isolated Sec-CH-UA-Platform contradiction (OS-neutral UA) + case-insensitive header lookup
+  const neutralUa = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
+  const neutralOkHdrs = makeBrowserHeaders({ "user-agent": neutralUa, "sec-ch-ua-platform": '"Windows"' });
+  assert.equal(
+    verifyHandshakeProof({ mode: "strict", headers: neutralOkHdrs, proof: validV4, expectedChallenge: ch, attestSecret: sec }).ok,
+    true,
+    "OS-neutral UA with matching Windows client hint MUST pass"
+  );
+  const linuxChHdrs = makeBrowserHeaders({ "user-agent": neutralUa });
+  delete linuxChHdrs["sec-ch-ua-platform"];
+  linuxChHdrs["sEc-Ch-Ua-PlAtFoRm"] = '"Linux"';
   const osLieRes = verifyHandshakeProof({ mode: "strict", headers: linuxChHdrs, proof: validV4, expectedChallenge: ch, attestSecret: sec });
   assert.equal(osLieRes.blocked, true);
   assert.ok(osLieRes.reasons.includes("OS_PLATFORM_CONTRADICTION"));
 
-  // 7) Stealth browser SDK syntax, no plaintext secret, no VB_HS_V3 dead branch, and sandbox="allow-same-origin" present
+  // 6b) blockSoftwareWebgl MUST reject flag-only HEADLESS_SOFTWARE_WEBGL proofs even in balanced mode
+  const swFlagProof = buildHandshakeProof({
+    mode: "balanced",
+    challenge: ch,
+    telemetry: { platform: "Win32", softwareWebglHeadless: true },
+    attestSecret: sec,
+  });
+  const swBalRes = verifyHandshakeProof({
+    mode: "balanced",
+    headers: winHdrs,
+    proof: swFlagProof,
+    expectedChallenge: ch,
+    attestSecret: sec,
+    blockSoftwareWebgl: true,
+  });
+  assert.equal(swBalRes.blocked, true);
+  assert.ok(swBalRes.reasons.includes("HEADLESS_SOFTWARE_WEBGL"));
+
+  // 7) Stealth browser SDK emits a valid keyed VB_HS_V4 proof accepted by verifyHandshakeProof AND preserves worker regex!
   const stealthJs = buildBrowserGateScript({ defaultMode: "strict", unified: true, embedded: true, stealthMode: true, attestSecret: sec });
-  new vm.Script(stealthJs);
   assert.equal(stealthJs.includes(sec), false, "Stealth SDK MUST NOT embed plaintext attestSecret");
   assert.equal(stealthJs.includes("VB_HS_V3|"), false, "Keyed VB_HS_V4 SDK MUST omit VB_HS_V3 literal");
   assert.ok(stealthJs.includes("allow-same-origin"), "Fresh-realm iframe MUST apply sandbox='allow-same-origin' for extension isolation");
+
+  const capturedWorkerSrcs = [];
+  const blobRegistry = new Map();
+  let blobSeq = 0;
+  class Blob { constructor(parts) { this._src = parts.join(""); } }
+  class URL {
+    static createObjectURL(b) { const u = `blob:mock/${++blobSeq}`; blobRegistry.set(u, b._src); return u; }
+    static revokeObjectURL(u) { blobRegistry.delete(u); }
+  }
+  const winUa = winHdrs["user-agent"];
+  class Worker {
+    constructor(u) { this._src = blobRegistry.get(u) || ""; capturedWorkerSrcs.push(this._src); }
+    postMessage() {
+      let posted = null;
+      const wCtx = vm.createContext({
+        navigator: { userAgent: winUa, platform: "Win32", hardwareConcurrency: 8, webdriver: false },
+        console: { debug: () => {} },
+        postMessage: (m) => { posted = m; },
+        SubtleCrypto: { prototype: {} },
+      });
+      wCtx.self = wCtx;
+      vm.runInContext(`
+        SubtleCrypto.prototype.decrypt = ({ decrypt() {} }).decrypt;
+        const _origTs = Function.prototype.toString;
+        Function.prototype.toString = function toString() {
+          if (this === SubtleCrypto.prototype.decrypt) return "function decrypt() { [native code] }";
+          return _origTs.call(this);
+        };
+      `, wCtx);
+      vm.runInContext(this._src, wCtx);
+      if (typeof wCtx.self.onmessage === "function") wCtx.self.onmessage({ data: 1 });
+      setTimeout(() => { if (typeof this.onmessage === "function") this.onmessage({ data: posted }); }, 0);
+    }
+    terminate() {}
+  }
+  const ifrConsole = { debug: ({ debug() {} }).debug };
+  const ifrCtx = vm.createContext({ console: ifrConsole });
+  const ifrWin = vm.runInContext(`(() => {
+    const orig = Function.prototype.toString;
+    const ok = new Set(["TextEncoder","encode","Headers","set","get","delete","has","URL","createObjectURL","revokeObjectURL","Blob","Worker","postMessage","terminate","MutationObserver","observe","takeRecords","toString","createElement","appendChild","get contentWindow","contentWindow","get documentElement","getAttribute","setAttribute","Event","debug","now","webdriver","platform","userAgent","getBoundingClientRect","getContext","fillRect","getImageData"]);
+    Function.prototype.toString = function toString() {
+      if (typeof this === "function" && ok.has(this.name)) return "function " + this.name + "() { [native code] }";
+      return orig.call(this);
+    };
+    return globalThis;
+  })();`, ifrCtx);
+  class HTMLIFrameElement { constructor() { this.style = {}; this._attrs = {}; } setAttribute(k, v) { this._attrs[k] = v; } get contentWindow() { return ifrWin; } remove() {} }
+  class Node { appendChild(c) { return c; } removeChild() {} remove() {} }
+  class Element extends Node {
+    constructor() { super(); this.style = {}; }
+    getAttribute() { return null; }
+    setAttribute() {}
+    getBoundingClientRect() {
+      const l = parseFloat(this.style.left) || 0;
+      const t = parseFloat(this.style.top) || 0;
+      const w = parseFloat(this.style.width) || 0;
+      const h = parseFloat(this.style.height) || 0;
+      return { left: l, top: t, width: w, height: h, right: l + w, bottom: t + h };
+    }
+  }
+  class CanvasRenderingContext2D {
+    constructor(owner) { this._owner = owner; }
+    set fillStyle(v) { this._owner._fill = String(v); }
+    get fillStyle() { return this._owner._fill; }
+    fillRect() {}
+    getImageData(x, y, w, h) {
+      const m = this._owner._fill.match(/rgb\((\d+),(\d+),(\d+)\)/);
+      const r = m ? Number(m[1]) : 128, g = m ? Number(m[2]) : 128, b = m ? Number(m[3]) : 128;
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < data.length; i += 4) { data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255; }
+      return { data };
+    }
+  }
+  class HTMLCanvasElement extends Element {
+    constructor() { super(); this.width = 16; this.height = 16; this._fill = "#000000"; }
+    getContext(kind) { return kind === "2d" ? new CanvasRenderingContext2D(this) : null; }
+  }
+  const mockBody = new Element();
+  const mockDocEl = new Element();
+  class Document extends Node {
+    constructor() { super(); this.currentScript = null; this.baseURI = "https://app.example/"; this.body = mockBody; }
+    get documentElement() { return mockDocEl; }
+    createElement(tag) {
+      if (tag === "iframe") return new HTMLIFrameElement();
+      if (tag === "canvas") return new HTMLCanvasElement();
+      return new Element();
+    }
+  }
+  class VmNavigator {}
+  Object.defineProperty(VmNavigator.prototype, "webdriver", { get: ({ webdriver() { return false; } }).webdriver, configurable: true });
+  Object.defineProperty(VmNavigator.prototype, "platform", { get: ({ platform() { return "Win32"; } }).platform, configurable: true });
+  Object.defineProperty(VmNavigator.prototype, "userAgent", { get: ({ userAgent() { return winUa; } }).userAgent, configurable: true });
+  const navInst = Object.create(VmNavigator.prototype);
+  navInst.hardwareConcurrency = 8;
+  navInst.languages = ["en-US"];
+  class VmPerformance { now() { return performance.now(); } }
+  let registeredApi = null;
+  const sdkCtx = vm.createContext({
+    document: new Document(),
+    Document,
+    Node,
+    Element,
+    HTMLIFrameElement,
+    HTMLCanvasElement,
+    CanvasRenderingContext2D,
+    Navigator: VmNavigator,
+    navigator: navInst,
+    Performance: VmPerformance,
+    performance: new VmPerformance(),
+    location: { origin: "https://app.example", href: "https://app.example/", pathname: "/" },
+    screen: { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, colorDepth: 24 },
+    innerWidth: 1440, innerHeight: 900, outerWidth: 1440, outerHeight: 980, devicePixelRatio: 1,
+    console: { debug: ({ debug() {} }).debug, log() {}, warn() {}, error() {} },
+    setTimeout, clearTimeout, URL, Blob, Worker,
+    TextEncoder, Headers, crypto: globalThis.crypto,
+    addEventListener() {},
+    __VB_PRIVATE_REGISTER__: (api) => { registeredApi = api; },
+  });
+  sdkCtx.window = sdkCtx;
+  vm.runInContext(`(() => {
+    const orig = Function.prototype.toString;
+    const ok = new Set(["TextEncoder","encode","Headers","set","get","delete","has","URL","createObjectURL","revokeObjectURL","Blob","Worker","postMessage","terminate","MutationObserver","observe","takeRecords","toString","createElement","appendChild","get contentWindow","contentWindow","get documentElement","getAttribute","setAttribute","Event","debug","now","webdriver","platform","userAgent","getBoundingClientRect","getContext","fillRect","getImageData"]);
+    Function.prototype.toString = function toString() {
+      if (typeof this === "function" && ok.has(this.name)) return "function " + this.name + "() { [native code] }";
+      return orig.call(this);
+    };
+  })();`, sdkCtx);
+  vm.runInContext(stealthJs, sdkCtx);
+  assert.ok(registeredApi && typeof registeredApi._hp === "function", "Stealth unified SDK MUST register private _hp collector");
+  const sdkProof = await registeredApi._hp(ch);
+  assert.equal(sdkProof.v, 4, "Generated SDK MUST emit keyed VB_HS_V4 proof");
+  assert.equal(sdkProof.wk, 1, "Worker MUST execute cleanly");
+  const sdkVerdict = verifyHandshakeProof({ mode: "strict", headers: winHdrs, proof: sdkProof, expectedChallenge: ch, attestSecret: sec });
+  assert.equal(sdkVerdict.ok, true, `Generated SDK V4 proof MUST be accepted by verifyHandshakeProof (reasons=${sdkVerdict.reasons})`);
+  // Also verify emitted worker source catches a tampered non-native SubtleCrypto.prototype.decrypt!
+  assert.ok(capturedWorkerSrcs.length >= 1);
+  let tamperedOut = null;
+  const tamCtx = vm.createContext({
+    navigator: { userAgent: winUa, platform: "Win32", hardwareConcurrency: 8, webdriver: false },
+    console: { debug: () => {} },
+    postMessage: (m) => { tamperedOut = m; },
+    SubtleCrypto: { prototype: { decrypt: function decrypt() { return 1; } } },
+  });
+  tamCtx.self = tamCtx;
+  vm.runInContext(capturedWorkerSrcs[0], tamCtx);
+  tamCtx.self.onmessage({ data: 1 });
+  assert.equal(tamperedOut.sd, 0, "Worker probe MUST report sd=0 when SubtleCrypto.prototype.decrypt is tampered");
 });
 
 test("78. Progressive multi-trial rate limiter utility (veilbreak/rate-limit), dynamic PoW escalation, middleware 429 lockouts & CLI flags", async () => {
@@ -21609,25 +21805,43 @@ test("78. Progressive multi-trial rate limiter utility (veilbreak/rate-limit), d
     res.end('{"ok":true}');
   });
   await new Promise((r) => origin.listen(0, "127.0.0.1", r));
-  const srv = createVeilBreakServer({
-    target: `http://127.0.0.1:${origin.address().port}`,
-    mode: "strict",
-    protectedPaths: ["/api"],
-    trialRateLimit: { uaLockoutThreshold: 2, ipHardThreshold: 3, maxTrialsPerWindow: 4, lockoutScheduleMs: [10_000, 30_000] },
-  });
-  await srv.listen(0, "127.0.0.1");
-  const port = srv.server.address().port;
-  const reqHttp = (p, headers) =>
-    new Promise((resolve, reject) => {
-      const r = http.request({ host: "127.0.0.1", port, path: p, method: "GET", headers }, (res) => {
-        const ch = [];
-        res.on("data", (c) => ch.push(c));
-        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(ch).toString("utf8") }));
-      });
-      r.on("error", reject);
-      r.end();
+  const closeOrigin = () =>
+    new Promise((resolve) => {
+      if (typeof origin.closeAllConnections === "function") origin.closeAllConnections();
+      origin.close(() => resolve());
     });
+  let srv = null;
   try {
+    srv = createVeilBreakServer({
+      target: `http://127.0.0.1:${origin.address().port}`,
+      mode: "strict",
+      protectedPaths: ["/api"],
+      trialRateLimit: { uaLockoutThreshold: 2, ipHardThreshold: 3, maxTrialsPerWindow: 4, lockoutScheduleMs: [10_000, 30_000] },
+    });
+    await srv.listen(0, "127.0.0.1");
+    const port = srv.server.address().port;
+    const reqHttp = (p, headers, timeoutMs = 5_000) =>
+      new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (err, val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (err) reject(err);
+          else resolve(val);
+        };
+        const r = http.request({ host: "127.0.0.1", port, path: p, method: "GET", headers }, (res) => {
+          const ch = [];
+          res.on("data", (c) => ch.push(c));
+          res.on("end", () => done(null, { status: res.statusCode, headers: res.headers, body: Buffer.concat(ch).toString("utf8") }));
+          res.on("error", (e) => done(e));
+        });
+        const timer = setTimeout(() => {
+          r.destroy(new Error(`HTTP fixture timeout after ${timeoutMs}ms for ${p}`));
+        }, timeoutMs);
+        r.on("error", (e) => done(e));
+        r.end();
+      });
     assert.ok(srv.rateLimiter, "createVeilBreakServer MUST expose rateLimiter when trialRateLimit is configured");
     const badHdrs = { "User-Agent": "curl/8.5.0" };
     const r1 = await reqHttp("/__veilbreak/ticket", badHdrs);
@@ -21639,8 +21853,8 @@ test("78. Progressive multi-trial rate limiter utility (veilbreak/rate-limit), d
     const rGate = await reqHttp("/__veilbreak/gate.js", badHdrs);
     assert.equal(rGate.status, 429, "Locked-out attacker MUST also receive 429 on /gate.js");
   } finally {
-    await srv.close();
-    origin.close();
+    if (srv) await srv.close().catch(() => {});
+    await closeOrigin();
   }
 });
 
@@ -21683,14 +21897,27 @@ test("Hardness Profiles, Persistent Disk IP/Subnet Ban Ledger & CLI Hardness Fla
     assert.equal(hit.extendedByMs, 120_000);
     rl.flush();
 
-    // Reload from disk across restart
+    // Reload from disk across restart and verify persisted 120s extension past the original 900s expiry!
     const rl2 = createTrialRateLimiter({ hardness: "hardened", subnetHardThreshold: 2, persistPath: banFile, persistDebounceMs: 0 });
-    assert.equal(rl2.check({ ip: "198.51.100.41", userAgent: "bot-3", now: now + 2000 }).blocked, true);
+    assert.equal(rl2.check({ ip: "198.51.100.41", userAgent: "bot-3", now: now + 900_000 + 60_000, recordHit: false }).blocked, true);
+    assert.equal(rl2.check({ ip: "198.51.100.41", userAgent: "bot-3", now: now + 900_000 + 120_000, recordHit: false }).allowed, true);
 
-    // 2nd distinct offender in same /24 triggers subnet quarantine
+    // 2nd distinct offender in same /24 triggers subnet quarantine; reload fresh limiter to prove subnet ban persisted to disk
     const f2 = rl2.recordFailure({ ip: "198.51.100.42", userAgent: "bot-4", hard: true, reason: "CDP", now: now + 3000 });
     assert.equal(f2.subnetBlocked, true);
-    assert.equal(rl2.check({ ip: "198.51.100.200", userAgent: "fresh-ua", now: now + 4000 }).scope, "subnet");
+    rl2.flush();
+    const rl3 = createTrialRateLimiter({ hardness: "hardened", subnetHardThreshold: 2, persistPath: banFile, persistDebounceMs: 0 });
+    assert.equal(rl3.check({ ip: "198.51.100.200", userAgent: "fresh-ua", now: now + 4000 }).scope, "subnet");
+
+    // IPv6 canonicalization: compressed & expanded forms share exact IP + /48 subnet key
+    const { extractSubnetKey } = require("../src/rate-limit.js");
+    assert.equal(extractSubnetKey("2001:db8::1"), "2001:db8:0::/48");
+    assert.equal(extractSubnetKey("2001:0db8:0000:0000:0000:0000:0000:0002"), "2001:db8:0::/48");
+    assert.equal(extractSubnetKey("2001:db8:1::5"), "2001:db8:1::/48");
+    assert.equal(extractSubnetKey("::2"), "0:0:0::/48");
+    assert.equal(extractSubnetKey("192.168.1.50"), "");
+    assert.equal(extractSubnetKey("172.16.4.9"), "");
+    assert.equal(extractSubnetKey("169.254.1.2"), "");
 
     // Middleware accepts hardness option directly
     const mw = createVeilBreakMiddleware({ mode: "strict", hardness: "fortress" });

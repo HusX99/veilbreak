@@ -907,7 +907,7 @@ function createVeilBreakMiddleware(options = {}) {
       if (rateLimiter && enforcing) {
         const { expressTrustsProxy, remoteInTrustedProxies } = getTrustInfo();
         const gateIp = resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies);
-        const rl = rateLimiter.check({ ip: gateIp, userAgent: req.headers["user-agent"] || "" });
+        const rl = rateLimiter.check({ ip: gateIp, userAgent: req.headers["user-agent"] || "", recordHit: true });
         if (rl.blocked) {
           const retrySec = Math.max(1, Math.ceil(rl.retryAfterMs / 1000));
           res.writeHead(429, {
@@ -922,9 +922,12 @@ function createVeilBreakMiddleware(options = {}) {
       const ga = ensureGateAsset();
       const query = qIdxUrl >= 0 ? urlStr.slice(qIdxUrl + 1) : "";
       const hasMatchingVer = ga.verQueryRe.test(query);
-      const ccVal = hasMatchingVer
-        ? "public, max-age=31536000, immutable, no-transform"
-        : "public, no-cache, no-transform";
+      const ccVal =
+        rateLimiter && enforcing
+          ? "private, no-cache, no-transform"
+          : hasMatchingVer
+            ? "public, max-age=31536000, immutable, no-transform"
+            : "public, no-cache, no-transform";
       const asset = pickGateJsEncoding(req);
       const inm = String(req.headers["if-none-match"] || "").trim();
       const inmMatches =
@@ -983,7 +986,7 @@ function createVeilBreakMiddleware(options = {}) {
         }
       };
       if (rateLimiter && enforcing) {
-        const rl = rateLimiter.check({ ip: remoteIp, userAgent: uaHdr });
+        const rl = rateLimiter.check({ ip: remoteIp, userAgent: uaHdr, recordHit: true });
         if (rl.blocked) {
           const retrySec = Math.max(1, Math.ceil(rl.retryAfterMs / 1000));
           const body = exposeDebugHeaders
@@ -1004,7 +1007,6 @@ function createVeilBreakMiddleware(options = {}) {
         return true;
       }
       if (sfs.includes("cross-site")) {
-        recordTicketFailure("CROSS_SITE_TICKET_DENIED", false);
         sendJson(res, 403, { ok: false, error: "CROSS_SITE_TICKET_DENIED" }, {}, false, req);
         return true;
       }
@@ -1015,7 +1017,6 @@ function createVeilBreakMiddleware(options = {}) {
           ? normalizeHostDefaultPort(String(headers["x-forwarded-host"] || "").split(",")[0] || "")
           : "";
         if (!oh || ((!normHost || oh !== normHost) && (!xfhFirst || oh !== xfhFirst))) {
-          recordTicketFailure("CROSS_ORIGIN_TICKET_DENIED", false);
           sendJson(res, 403, { ok: false, error: "CROSS_ORIGIN_TICKET_DENIED" }, {}, false, req);
           return true;
         }
@@ -1067,10 +1068,14 @@ function createVeilBreakMiddleware(options = {}) {
         sendJson(res, 429, { ok: false, error: "TICKET_RATE_LIMITED" }, {}, false, req);
         return true;
       }
-      const effPowBits =
-        rateLimiter && enforcing
-          ? rateLimiter.computePowBits(ticketPowBits, { ip: remoteIp, userAgent: uaHdr })
-          : ticketPowBits;
+      const adaptivePowCeiling = Math.min(20, Math.max(ticketPowBits, 18));
+      let effPowBits = ticketPowBits;
+      if (rateLimiter && enforcing) {
+        const dynPow = rateLimiter.computePowBits(ticketPowBits, { ip: remoteIp, userAgent: uaHdr });
+        if (Number.isInteger(dynPow) && dynPow >= ticketPowBits) {
+          effPowBits = Math.min(adaptivePowCeiling, dynPow);
+        }
+      }
       const minted = await mintTicket({ ip: remoteIp, userAgent: uaHdr, difficulty: effPowBits });
       if (!minted) {
         sendJson(res, 503, { ok: false, error: "TICKET_CAPACITY_EXCEEDED" }, {}, false, req);
@@ -1216,7 +1221,7 @@ function createVeilBreakMiddleware(options = {}) {
       : "";
     const reqUaStr = String(req.headers["user-agent"] || "");
     if (rateLimiter && enforcing) {
-      const rl = rateLimiter.check({ ip: reqClientIp, userAgent: reqUaStr });
+      const rl = rateLimiter.check({ ip: reqClientIp, userAgent: reqUaStr, recordHit: true });
       if (rl.blocked) {
         const retrySec = Math.max(1, Math.ceil(rl.retryAfterMs / 1000));
         const verdict = {
@@ -1355,7 +1360,8 @@ function createVeilBreakMiddleware(options = {}) {
     }
 
     if (verdict.blocked) {
-      if (rateLimiter && enforcing && !retryTicketHint) {
+      const isCrossSiteDenial = verdict.reasons.includes("CROSS_SITE_REQUEST_DENIED");
+      if (rateLimiter && enforcing && !retryTicketHint && !isCrossSiteDenial) {
         const hardHit = verdict.reasons.some(
           (r) =>
             r === "PROXY_HEADER_LEAK" ||
@@ -1390,7 +1396,10 @@ function createVeilBreakMiddleware(options = {}) {
         extraHdrs["X-VB-Redirect-Get"] = "1";
       }
       if (silentReject) {
-        res.writeHead(403, { "Cache-Control": "no-store", "Content-Length": 0 });
+        const silentHdrs = { "Cache-Control": "no-store", "Content-Length": 0 };
+        if (extraHdrs["X-VB-Retry-Ticket"]) silentHdrs["X-VB-Retry-Ticket"] = "1";
+        if (extraHdrs["X-VB-Redirect-Get"]) silentHdrs["X-VB-Redirect-Get"] = "1";
+        res.writeHead(403, silentHdrs);
         res.end();
         return true;
       }

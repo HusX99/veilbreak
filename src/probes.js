@@ -868,6 +868,7 @@ function evaluateRequestHeaders(
     // only check SEC_CH_UA_GREASE_LIE and extract UA OS flags via case-insensitive lookup!
     let ua = "";
     let secChUa = "";
+    let secChPlatRaw = "";
     if (headers && typeof headers === "object") {
       for (const k in headers) {
         if (!Object.prototype.hasOwnProperty.call(headers, k)) continue;
@@ -879,9 +880,14 @@ function evaluateRequestHeaders(
           const raw = headers[k];
           const val = Array.isArray(raw) ? raw.join(", ") : String(raw ?? "");
           secChUa = secChUa && val ? `${secChUa}, ${val}` : (secChUa || val);
+        } else if (k === "sec-ch-ua-platform" || (k.length === 18 && k.toLowerCase() === "sec-ch-ua-platform")) {
+          const raw = headers[k];
+          const val = Array.isArray(raw) ? raw.join(", ") : String(raw ?? "");
+          secChPlatRaw = secChPlatRaw && val ? `${secChPlatRaw}, ${val}` : (secChPlatRaw || val);
         }
       }
     }
+    const secChPlat = secChPlatRaw.replace(/"/g, "").trim().toLowerCase();
     const uaLinux = ua.includes("Linux") && !ua.includes("Android");
     const uaWin = ua.includes("Windows NT");
     const uaMac = ua.includes("Macintosh");
@@ -890,7 +896,7 @@ function evaluateRequestHeaders(
       reasons.push("SEC_CH_UA_GREASE_LIE");
       score += 2;
     }
-    return { reasons, score, uaLinux, uaWin, uaMac };
+    return { reasons, score, uaLinux, uaWin, uaMac, secChPlat };
   }
 
   if (skipHeaderChecks) {
@@ -937,7 +943,7 @@ function evaluateRequestHeaders(
         }
       }
     }
-    const secChPlat = secChPlatRaw.replace(/"/g, "").toLowerCase();
+    const secChPlat = secChPlatRaw.replace(/"/g, "").trim().toLowerCase();
     const uaLinux = ua.includes("Linux") && !ua.includes("Android");
     const uaWin = ua.includes("Windows NT");
     const uaMac = ua.includes("Macintosh");
@@ -975,7 +981,7 @@ function evaluateRequestHeaders(
       reasons.push("SEC_CH_UA_GREASE_LIE");
       score += 2;
     }
-    return { reasons, score, uaLinux, uaWin, uaMac };
+    return { reasons, score, uaLinux, uaWin, uaMac, secChPlat };
   }
 
   const info = normalizeHeaderInfo(headers);
@@ -986,7 +992,7 @@ function evaluateRequestHeaders(
   const uaMac = ua.includes("Macintosh");
   const uaTrim = ua.trim();
   const secChUa = h["sec-ch-ua"] || "";
-  const secChPlat = (h["sec-ch-ua-platform"] || "").replace(/"/g, "").toLowerCase();
+  const secChPlat = (h["sec-ch-ua-platform"] || "").replace(/"/g, "").trim().toLowerCase();
   const sfs = (h["sec-fetch-site"] || "").trim().toLowerCase();
   const sfm = (h["sec-fetch-mode"] || "").trim().toLowerCase();
   const cl = h["content-length"] || "";
@@ -1042,7 +1048,7 @@ function evaluateRequestHeaders(
     reasons.push("SEC_CH_UA_GREASE_LIE");
     score += 2;
   }
-  return { reasons, score, uaLinux, uaWin, uaMac };
+  return { reasons, score, uaLinux, uaWin, uaMac, secChPlat };
 }
 
 function verifyAttestation({
@@ -1081,7 +1087,7 @@ function verifyAttestation({
     });
   const reasons = _precomputedHdrEval ? hdrEval.reasons.slice() : hdrEval.reasons;
   let score = hdrEval.score;
-  const { uaLinux, uaWin, uaMac } = hdrEval;
+  const { uaLinux, uaWin, uaMac, secChPlat = "" } = hdrEval;
 
   // Parse & strictly validate VB_ATTEST_V2 telemetry envelope
   let attObj = attest;
@@ -1259,10 +1265,10 @@ function buildHandshakeProof({
   const ms = Number.isFinite(probeMs) ? Math.max(0, Math.min(60_000, Math.round(probeMs))) : 0;
   const keyBuf = normalizeAttestKey(attestSecret);
   if (keyBuf) {
-    const wc = witnesses && typeof witnesses.wc === "string" ? witnesses.wc : expectedCanvas2dWitness(ch);
-    const wa = witnesses && typeof witnesses.wa === "string" ? witnesses.wa : expectedSilentAudioWitness(ch);
-    const wg = witnesses && typeof witnesses.wg === "string" ? witnesses.wg : expectedWebglClearWitness(ch);
-    const wd = witnesses && typeof witnesses.wd === "string" ? witnesses.wd : expectedDomRectWitness(ch);
+    const wc = (witnesses && typeof witnesses.wc === "string" ? witnesses.wc : expectedCanvas2dWitness(ch)).toLowerCase();
+    const wa = (witnesses && typeof witnesses.wa === "string" ? witnesses.wa : expectedSilentAudioWitness(ch)).toLowerCase();
+    const wg = (witnesses && typeof witnesses.wg === "string" ? witnesses.wg : expectedWebglClearWitness(ch)).toLowerCase();
+    const wd = (witnesses && typeof witnesses.wd === "string" ? witnesses.wd : expectedDomRectWitness(ch)).toLowerCase();
     const d = hmacSha256Hex(
       keyBuf,
       `VB_HS_V4|${ch}|${ev.score}|${ev.flags}|${ev.platform}|${cdp}|${wr}|${wk}|${ms}|${wc}|${wa}|${wg}|${wd}`
@@ -1335,7 +1341,7 @@ function verifyHandshakeProof({
   });
   const reasons = hdrEval.reasons;
   let score = hdrEval.score;
-  const { uaLinux, uaWin, uaMac } = hdrEval;
+  const { uaLinux, uaWin, uaMac, secChPlat = "" } = hdrEval;
   const attestKey = normalizeAttestKey(attestSecret);
 
   let cdpActive = false;
@@ -1434,10 +1440,6 @@ function verifyHandshakeProof({
         if (!reasons.includes(r)) reasons.push(r);
       }
       if (s >= threshold) reasons.push("BROWSER_INVARIANTS_FAILED");
-      const secChPlat = String((headers && (headers["sec-ch-ua-platform"] || headers["Sec-CH-UA-Platform"])) || "")
-        .replace(/"/g, "")
-        .trim()
-        .toLowerCase();
       const chLinux = secChPlat === "linux";
       const chWin = secChPlat === "windows";
       const chMac = secChPlat === "macos";
@@ -1491,10 +1493,9 @@ function verifyHandshakeProof({
     reasons.includes("METHOD_OVERRIDE_DENIED") ||
     reasons.includes("PROXY_HEADER_LEAK") ||
     reasons.includes("CDP_ACTIVE_DENIED") ||
+    (Boolean(blockSoftwareWebgl || m === "paranoid") && reasons.includes("HEADLESS_SOFTWARE_WEBGL")) ||
     ((m === "strict" || m === "paranoid") &&
-      (reasons.includes("NATIVE_FUNCTION_TAMPERED") ||
-        reasons.includes("WORKER_REALM_CONTRADICTION") ||
-        (Boolean(blockSoftwareWebgl || m === "paranoid") && reasons.includes("HEADLESS_SOFTWARE_WEBGL"))));
+      (reasons.includes("NATIVE_FUNCTION_TAMPERED") || reasons.includes("WORKER_REALM_CONTRADICTION")));
   const blocked = m !== "monitor" && (score >= threshold || hardFail);
   return {
     ok: !blocked,

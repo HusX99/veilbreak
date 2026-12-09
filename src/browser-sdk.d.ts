@@ -42,6 +42,7 @@ export interface BuildBrowserGateOptions {
   unified?: boolean;
   embedded?: boolean;
   stealthMode?: boolean;
+  blockSoftwareWebgl?: boolean;
   attestSecret?: Buffer | string;
   _shareBaseRealm?: boolean;
   includeTicketPow?: boolean;

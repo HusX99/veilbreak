@@ -306,6 +306,7 @@ function applyCliOverridesToPlan(plan, flags) {
     flags.mode !== undefined ||
     flags.target !== undefined ||
     flags.protectedPaths !== undefined ||
+    flags.basePath !== undefined ||
     flags.trustProxy !== undefined ||
     flags.host !== undefined ||
     flags.ticketPowBits !== undefined ||
@@ -313,14 +314,35 @@ function applyCliOverridesToPlan(plan, flags) {
     flags.antiCdp !== undefined ||
     flags.injectGate !== undefined ||
     flags.enablePlayground !== undefined ||
-    flags.exposeDebugHeaders !== undefined;
+    flags.exposeDebugHeaders !== undefined ||
+    flags.trialRateLimit !== undefined ||
+    flags.hardness !== undefined ||
+    flags.maxTrialsPerWindow !== undefined ||
+    flags.baseLockoutMs !== undefined ||
+    flags.banStorePath !== undefined ||
+    flags.lockoutScheduleMs !== undefined ||
+    flags.ipHardThreshold !== undefined ||
+    flags.subnetHardThreshold !== undefined ||
+    flags.tarpitMs !== undefined ||
+    flags.stealthMode !== undefined;
 
   if (flags.port !== undefined && plan.intent !== "snippet") plan.options.port = flags.port;
   if (flags.mode !== undefined) plan.options.mode = flags.mode;
   if (plan.intent === "protect") {
     if (flags.target !== undefined) plan.options.target = flags.target;
     if (flags.protectedPaths !== undefined) plan.options.protectedPaths = flags.protectedPaths;
+    if (flags.basePath !== undefined) plan.options.basePath = flags.basePath;
     if (flags.trustProxy !== undefined) plan.options.trustProxy = flags.trustProxy.join(",");
+    if (flags.hardness !== undefined) plan.options.hardness = flags.hardness;
+    if (flags.stealthMode !== undefined) plan.options.stealthMode = flags.stealthMode;
+    if (flags.banStorePath !== undefined) plan.options.banStorePath = flags.banStorePath;
+    if (flags.lockoutScheduleMs !== undefined) plan.options.lockoutScheduleMs = flags.lockoutScheduleMs;
+    if (flags.maxTrialsPerWindow !== undefined) plan.options.maxTrialsPerWindow = flags.maxTrialsPerWindow;
+    if (flags.baseLockoutMs !== undefined) plan.options.baseLockoutMs = flags.baseLockoutMs;
+    if (flags.ipHardThreshold !== undefined) plan.options.ipHardThreshold = flags.ipHardThreshold;
+    if (flags.subnetHardThreshold !== undefined) plan.options.subnetHardThreshold = flags.subnetHardThreshold;
+    if (flags.tarpitMs !== undefined) plan.options.tarpitMs = flags.tarpitMs;
+    if (flags.trialRateLimit !== undefined) plan.options.trialRateLimit = flags.trialRateLimit;
   }
 
   if (!hasCliOverride) return plan;
@@ -352,8 +374,19 @@ function applyCliOverridesToPlan(plan, flags) {
   ];
   if (flags.host) cmdParts.push(`--host ${shellQuote(flags.host)}`);
   cmdParts.push(`--mode ${plan.options.mode}`, `--paths ${shellQuote(plan.options.protectedPaths.join(","))}`);
+  if (flags.basePath) cmdParts.push(`--base-path ${shellQuote(flags.basePath)}`);
   if (plan.options.trustProxy) cmdParts.push(`--trust-proxy ${shellQuote(plan.options.trustProxy)}`);
   if (flags.ticketPowBits !== undefined) cmdParts.push(`--pow-bits ${flags.ticketPowBits}`);
+  if (flags.hardness !== undefined) cmdParts.push(`--hardness ${shellQuote(flags.hardness)}`);
+  if (flags.trialRateLimit) cmdParts.push("--trial-rate-limit");
+  if (flags.maxTrialsPerWindow !== undefined) cmdParts.push(`--max-trials ${flags.maxTrialsPerWindow}`);
+  if (flags.baseLockoutMs !== undefined) cmdParts.push(`--lockout-ms ${flags.baseLockoutMs}`);
+  if (flags.banStorePath !== undefined) cmdParts.push(`--ban-file ${shellQuote(flags.banStorePath)}`);
+  if (flags.lockoutScheduleMs !== undefined) cmdParts.push(`--ban-schedule ${shellQuote(flags.lockoutScheduleMs)}`);
+  if (flags.ipHardThreshold !== undefined) cmdParts.push(`--ip-hard-threshold ${flags.ipHardThreshold}`);
+  if (flags.subnetHardThreshold !== undefined) cmdParts.push(`--subnet-threshold ${flags.subnetHardThreshold}`);
+  if (flags.tarpitMs !== undefined) cmdParts.push(`--tarpit-ms ${flags.tarpitMs}`);
+  if (flags.stealthMode) cmdParts.push("--stealth");
   if (flags.allowDevTools) cmdParts.push("--allow-devtools");
   if (flags.enablePlayground === false) cmdParts.push("--no-playground");
   if (flags.exposeDebugHeaders === false) cmdParts.push("--no-debug-headers");

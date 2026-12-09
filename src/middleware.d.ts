@@ -1,6 +1,6 @@
 import type * as http from "node:http";
 import type { NormalizedVeilBreakMode, VeilBreakMode, VeilBreakPreset, VeilBreakHandshakeProof, VeilBreakVerdict } from "./probes.js";
-import type { TrialRateLimiter, TrialRateLimiterOptions } from "./rate-limit.js";
+import type { HardnessLevel, TrialRateLimiter, TrialRateLimiterOptions } from "./rate-limit.js";
 
 export interface VeilBreakRequest extends http.IncomingMessage {
   originalUrl?: string;
@@ -25,6 +25,9 @@ export interface VeilBreakMiddlewareOptions {
   sri?: boolean;
   unified?: boolean;
   stealthMode?: boolean;
+  blockSoftwareWebgl?: boolean;
+  silentReject?: boolean;
+  hardness?: HardnessLevel | string;
   attestSecret?: Buffer | string;
   trialRateLimit?: boolean | TrialRateLimiterOptions;
   rateLimiter?: TrialRateLimiter | null;
@@ -73,6 +76,7 @@ export interface VeilBreakMiddleware {
     antiCdp?: boolean;
     allowDevTools?: boolean;
     attestSecret?: Buffer | string;
+    blockSoftwareWebgl?: boolean;
     skipHeaderChecks?: boolean;
   }): VeilBreakVerdict & { cdpActive: boolean };
 }
