@@ -23,6 +23,7 @@ const {
   sha256Hex,
 } = require("./probes.js");
 const { buildBrowserGateScript, buildPlaygroundHtml } = require("./browser-sdk.js");
+const { createTrialRateLimiter } = require("./rate-limit.js");
 
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
@@ -687,11 +688,26 @@ function createVeilBreakMiddleware(options = {}) {
   const sri = preset.sri;
   const unified = Boolean(options.unified);
   const stealthMode = Boolean(options.stealthMode);
+  const blockSoftwareWebgl = Boolean(options.blockSoftwareWebgl || mode === "paranoid");
+  const silentReject = Boolean(options.silentReject);
   const attestSecret = options.attestSecret || "";
   const enablePlayground = options.enablePlayground !== false;
   const exposeDebugHeaders = options.exposeDebugHeaders !== false;
   const trustedProxies = compileTrustedProxies(options.trustProxy);
   const onDetect = typeof options.onDetect === "function" ? options.onDetect : null;
+  const rateLimiter =
+    options.rateLimiter && typeof options.rateLimiter.check === "function"
+      ? options.rateLimiter
+      : options.trialRateLimit === true
+        ? createTrialRateLimiter(options.hardness ? { hardness: options.hardness } : {})
+        : options.trialRateLimit && typeof options.trialRateLimit === "object"
+          ? createTrialRateLimiter({
+              ...(options.hardness ? { hardness: options.hardness } : {}),
+              ...options.trialRateLimit,
+            })
+          : options.hardness
+            ? createTrialRateLimiter({ hardness: options.hardness })
+            : null;
 
   const tickets = new Map();
   const ticketRates = new Map();
@@ -715,6 +731,7 @@ function createVeilBreakMiddleware(options = {}) {
         allowDevTools,
         unified,
         stealthMode,
+        blockSoftwareWebgl,
         attestSecret,
         includeTicketPow: options.includeTicketPow !== undefined ? Boolean(options.includeTicketPow) : !unified,
         sri,
@@ -786,7 +803,7 @@ function createVeilBreakMiddleware(options = {}) {
     return true;
   }
 
-  async function mintTicket({ ip, userAgent }) {
+  async function mintTicket({ ip, userAgent, difficulty = ticketPowBits }) {
     const now = Date.now();
     const tk = crypto.randomBytes(16).toString("hex");
     const challenge = crypto.randomBytes(16).toString("hex");
@@ -797,11 +814,11 @@ function createVeilBreakMiddleware(options = {}) {
       ua: uaStr,
       uaHash: sha256Hex(uaStr),
       challenge,
-      difficulty: ticketPowBits,
+      difficulty,
     };
     if (extStore) {
       await extStore.set(`vb:tk:${tk}`, rec, ticketTtlMs);
-      return { ticket: tk, challenge, difficulty: ticketPowBits };
+      return { ticket: tk, challenge, difficulty };
     }
     if (tickets.size >= maxTickets) {
       for (const [k, r] of tickets) {
@@ -813,7 +830,7 @@ function createVeilBreakMiddleware(options = {}) {
       }
     }
     tickets.set(tk, rec);
-    return { ticket: tk, challenge, difficulty: ticketPowBits };
+    return { ticket: tk, challenge, difficulty };
   }
 
   const TICKET_HEX_RE = /^[a-f0-9]{32}$/;
@@ -867,7 +884,41 @@ function createVeilBreakMiddleware(options = {}) {
       }
     }
 
+    // Lazily evaluate trustedProxies CIDR / Express trust-proxy lookup only when actually needed
+    // (zero CIDR/Express overhead on static gate.js without rateLimiter, playground, health, mode:"off", and unprotected routes!)
+    let _trustCache = null;
+    const getTrustInfo = () => {
+      if (!_trustCache) {
+        const remoteRaw = String(req?.socket?.remoteAddress || req?.ip || "").trim();
+        const expressTrustVal = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy") : false;
+        const expressTrustFn = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy fn") : null;
+        const expressTrustsProxy = Boolean(
+          expressTrustVal &&
+            (typeof expressTrustFn !== "function" || (remoteRaw && expressTrustFn(remoteRaw, 0)))
+        );
+        const remoteInTrustedProxies = Boolean(remoteRaw && trustedProxies.size > 0 && trustedProxies.has(remoteRaw));
+        const fromTrustedProxy = trustedProxies.size > 0 ? remoteInTrustedProxies : expressTrustsProxy;
+        _trustCache = { expressTrustsProxy, remoteInTrustedProxies, fromTrustedProxy };
+      }
+      return _trustCache;
+    };
+
     if ((req.method === "GET" || req.method === "HEAD") && pathname === `${basePath}/gate.js`) {
+      if (rateLimiter && enforcing) {
+        const { expressTrustsProxy, remoteInTrustedProxies } = getTrustInfo();
+        const gateIp = resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies);
+        const rl = rateLimiter.check({ ip: gateIp, userAgent: req.headers["user-agent"] || "" });
+        if (rl.blocked) {
+          const retrySec = Math.max(1, Math.ceil(rl.retryAfterMs / 1000));
+          res.writeHead(429, {
+            "Cache-Control": "no-store",
+            "Retry-After": String(retrySec),
+            "Content-Length": "0",
+          });
+          res.end();
+          return true;
+        }
+      }
       const ga = ensureGateAsset();
       const query = qIdxUrl >= 0 ? urlStr.slice(qIdxUrl + 1) : "";
       const hasMatchingVer = ga.verQueryRe.test(query);
@@ -921,38 +972,39 @@ function createVeilBreakMiddleware(options = {}) {
       return true;
     }
 
-    // Lazily evaluate trustedProxies CIDR / Express trust-proxy lookup only when actually needed
-    // (zero CIDR/Express overhead on static gate.js, playground, health, mode:"off", and unprotected routes!)
-    let _trustCache = null;
-    const getTrustInfo = () => {
-      if (!_trustCache) {
-        const remoteRaw = String(req?.socket?.remoteAddress || req?.ip || "").trim();
-        const expressTrustVal = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy") : false;
-        const expressTrustFn = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy fn") : null;
-        const expressTrustsProxy = Boolean(
-          expressTrustVal &&
-            (typeof expressTrustFn !== "function" || (remoteRaw && expressTrustFn(remoteRaw, 0)))
-        );
-        const remoteInTrustedProxies = Boolean(remoteRaw && trustedProxies.size > 0 && trustedProxies.has(remoteRaw));
-        const fromTrustedProxy = trustedProxies.size > 0 ? remoteInTrustedProxies : expressTrustsProxy;
-        _trustCache = { expressTrustsProxy, remoteInTrustedProxies, fromTrustedProxy };
-      }
-      return _trustCache;
-    };
-
     if ((req.method === "GET" || req.method === "POST") && pathname === `${basePath}/ticket`) {
       const { expressTrustsProxy, remoteInTrustedProxies, fromTrustedProxy } = getTrustInfo();
       const headers = req.headers || {};
+      const uaHdr = String(headers["user-agent"] || "");
+      const remoteIp = resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies);
+      const recordTicketFailure = (reason, hard = false) => {
+        if (rateLimiter && enforcing) {
+          rateLimiter.recordFailure({ ip: remoteIp, userAgent: uaHdr, reason, hard });
+        }
+      };
+      if (rateLimiter && enforcing) {
+        const rl = rateLimiter.check({ ip: remoteIp, userAgent: uaHdr });
+        if (rl.blocked) {
+          const retrySec = Math.max(1, Math.ceil(rl.retryAfterMs / 1000));
+          const body = exposeDebugHeaders
+            ? { ok: false, error: "VEILBREAK_RATE_LIMITED", retryAfterMs: rl.retryAfterMs, scope: rl.scope, tier: rl.tier }
+            : { ok: false, error: "VEILBREAK_DENIED" };
+          sendJson(res, 429, body, { "Retry-After": String(retrySec), "X-VB-Denied": "1" }, false, req);
+          return true;
+        }
+      }
       const sfs = String(headers["sec-fetch-site"] || "").trim().toLowerCase();
       const sfm = String(headers["sec-fetch-mode"] || "").trim().toLowerCase();
       const origin = String(headers["origin"] || "").trim();
       const host = String(headers["host"] || "").trim().toLowerCase();
 
       if (hasDuplicateHostOrCl(req.rawHeaders)) {
+        recordTicketFailure("DUPLICATE_HEADER_SMUGGLING", true);
         sendJson(res, 403, { ok: false, error: "VEILBREAK_DENIED", reasons: ["DUPLICATE_HEADER_SMUGGLING"] }, {}, false, req);
         return true;
       }
       if (sfs.includes("cross-site")) {
+        recordTicketFailure("CROSS_SITE_TICKET_DENIED", false);
         sendJson(res, 403, { ok: false, error: "CROSS_SITE_TICKET_DENIED" }, {}, false, req);
         return true;
       }
@@ -963,6 +1015,7 @@ function createVeilBreakMiddleware(options = {}) {
           ? normalizeHostDefaultPort(String(headers["x-forwarded-host"] || "").split(",")[0] || "")
           : "";
         if (!oh || ((!normHost || oh !== normHost) && (!xfhFirst || oh !== xfhFirst))) {
+          recordTicketFailure("CROSS_ORIGIN_TICKET_DENIED", false);
           sendJson(res, 403, { ok: false, error: "CROSS_ORIGIN_TICKET_DENIED" }, {}, false, req);
           return true;
         }
@@ -970,19 +1023,22 @@ function createVeilBreakMiddleware(options = {}) {
       if (enforcing) {
         for (const ph of PROXY_LEAK_HEADERS) {
           if (headers[ph] !== undefined) {
+            recordTicketFailure("PROXY_HEADER_LEAK", true);
             sendJson(res, 403, { ok: false, error: "VEILBREAK_DENIED", reasons: ["PROXY_HEADER_LEAK"] }, {}, false, req);
             return true;
           }
         }
         if (blockAiCrawlers && isAiCrawlerRequest(headers)) {
+          recordTicketFailure("AI_CRAWLER_OR_SCRAPER_DENIED", true);
           sendJson(res, 403, { ok: false, error: "VEILBREAK_DENIED", reasons: ["AI_CRAWLER_OR_SCRAPER_DENIED"] }, {}, false, req);
           return true;
         }
         if (isAutomationOrCliUa(headers)) {
+          recordTicketFailure("AUTOMATION_UA_DENIED", true);
           sendJson(res, 403, { ok: false, error: "VEILBREAK_DENIED", reasons: ["AUTOMATION_UA_DENIED"] }, {}, false, req);
           return true;
         }
-        const ua = String(headers["user-agent"] || "");
+        const ua = uaHdr;
         const acceptLang = String(headers["accept-language"] || "").trim();
         const conn = String(headers["connection"] || "").trim().toLowerCase();
         const cm = /Chrome\/(\d+)/i.exec(ua);
@@ -990,26 +1046,32 @@ function createVeilBreakMiddleware(options = {}) {
         const effFetchMeta = requireFetchMetadata && (explicitRequireFetchMetadata || isTrustworthyOriginRequest(req, fromTrustedProxy));
         if (effFetchMeta && claimsModern) {
           if (!sfs || (sfs !== "same-origin" && sfs !== "same-site") || !sfm) {
+            recordTicketFailure("FETCH_METADATA_MISSING", false);
             sendJson(res, 403, { ok: false, error: "VEILBREAK_DENIED", reasons: ["FETCH_METADATA_MISSING"] }, {}, false, req);
             return true;
           }
           if (!acceptLang) {
+            recordTicketFailure("ACCEPT_LANGUAGE_REQUIRED", false);
             sendJson(res, 403, { ok: false, error: "VEILBREAK_DENIED", reasons: ["ACCEPT_LANGUAGE_REQUIRED"] }, {}, false, req);
             return true;
           }
           if (mode !== "balanced" && !fromTrustedProxy && conn === "close") {
+            recordTicketFailure("REPEATER_CONNECTION_CLOSE", false);
             sendJson(res, 403, { ok: false, error: "VEILBREAK_DENIED", reasons: ["REPEATER_CONNECTION_CLOSE"] }, {}, false, req);
             return true;
           }
         }
       }
 
-      const remoteIp = resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies);
       if (!allowTicketMint(remoteIp, Date.now())) {
         sendJson(res, 429, { ok: false, error: "TICKET_RATE_LIMITED" }, {}, false, req);
         return true;
       }
-      const minted = await mintTicket({ ip: remoteIp, userAgent: headers["user-agent"] || "" });
+      const effPowBits =
+        rateLimiter && enforcing
+          ? rateLimiter.computePowBits(ticketPowBits, { ip: remoteIp, userAgent: uaHdr })
+          : ticketPowBits;
+      const minted = await mintTicket({ ip: remoteIp, userAgent: uaHdr, difficulty: effPowBits });
       if (!minted) {
         sendJson(res, 503, { ok: false, error: "TICKET_CAPACITY_EXCEEDED" }, {}, false, req);
         return true;
@@ -1127,6 +1189,11 @@ function createVeilBreakMiddleware(options = {}) {
           if (onDetect) {
             try { onDetect({ ...verdict, path: pathname, method: req.method }); } catch {}
           }
+          if (silentReject) {
+            res.writeHead(403, { "Cache-Control": "no-store", "Content-Length": 0 });
+            res.end();
+            return true;
+          }
           const body = exposeDebugHeaders
             ? { ok: false, error: "VEILBREAK_DENIED", score: 6, threshold: verdict.threshold, reasons: [denyReason] }
             : { ok: false, error: "VEILBREAK_DENIED" };
@@ -1144,6 +1211,38 @@ function createVeilBreakMiddleware(options = {}) {
     const hasRawAtt = typeof rawAtt === "string" && rawAtt.trim().length > 0;
     const validTicketSyntax = TICKET_HEX_RE.test(ticket);
     const { expressTrustsProxy, remoteInTrustedProxies, fromTrustedProxy } = getTrustInfo();
+    const reqClientIp = rateLimiter && enforcing
+      ? resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies)
+      : "";
+    const reqUaStr = String(req.headers["user-agent"] || "");
+    if (rateLimiter && enforcing) {
+      const rl = rateLimiter.check({ ip: reqClientIp, userAgent: reqUaStr });
+      if (rl.blocked) {
+        const retrySec = Math.max(1, Math.ceil(rl.retryAfterMs / 1000));
+        const verdict = {
+          ok: false,
+          blocked: true,
+          score: Math.max(preset.threshold, 10),
+          threshold: preset.threshold,
+          mode,
+          reasons: ["TRIAL_RATE_LIMITED"],
+        };
+        req.veilBreak = verdict;
+        if (onDetect) {
+          try { onDetect({ ...verdict, path: pathname, method: req.method }); } catch {}
+        }
+        if (silentReject) {
+          res.writeHead(403, { "Cache-Control": "no-store", "Content-Length": 0 });
+          res.end();
+          return true;
+        }
+        const body = exposeDebugHeaders
+          ? { ok: false, error: "VEILBREAK_RATE_LIMITED", retryAfterMs: rl.retryAfterMs, scope: rl.scope, tier: rl.tier, reasons: ["TRIAL_RATE_LIMITED"] }
+          : { ok: false, error: "VEILBREAK_DENIED" };
+        sendJson(res, 429, body, { "Retry-After": String(retrySec), "X-VB-Denied": "1" }, req.method === "HEAD", req);
+        return true;
+      }
+    }
     const effFetchMetaReq = requireFetchMetadata && (explicitRequireFetchMetadata || isTrustworthyOriginRequest(req, fromTrustedProxy));
     let attest = null;
     if (hasRawAtt) {
@@ -1256,6 +1355,30 @@ function createVeilBreakMiddleware(options = {}) {
     }
 
     if (verdict.blocked) {
+      if (rateLimiter && enforcing && !retryTicketHint) {
+        const hardHit = verdict.reasons.some(
+          (r) =>
+            r === "PROXY_HEADER_LEAK" ||
+            r === "PROXY_PATH_OVERRIDE_HEADER" ||
+            r === "AUTOMATION_UA_DENIED" ||
+            r === "AI_CRAWLER_OR_SCRAPER_DENIED" ||
+            r === "BROWSER_WITNESS_MISMATCH" ||
+            r === "STEALTH_BROWSER_DETECTED" ||
+            r === "CDP_OR_AUTOMATION_DETECTED" ||
+            r === "CDP_RUNTIME_ENABLE" ||
+            r === "CDP_ACTIVE_DENIED" ||
+            r === "HEADLESS_SOFTWARE_WEBGL" ||
+            r === "NATIVE_FUNCTION_TAMPERED" ||
+            r === "WORKER_REALM_CONTRADICTION" ||
+            r === "VIEWPORT_GEOMETRY_IMPOSSIBILITY"
+        );
+        rateLimiter.recordFailure({
+          ip: reqClientIp || resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies),
+          userAgent: reqUaStr,
+          reason: verdict.reasons[0] || "VEILBREAK_DENIED",
+          hard: hardHit,
+        });
+      }
       const extraHdrs = { "X-VB-Denied": "1" };
       if (retryTicketHint) extraHdrs["X-VB-Retry-Ticket"] = "1";
       // Hint Post-Redirect-Get recovery when a redirected GET re-sent a prior POST's consumed ticket
@@ -1265,6 +1388,11 @@ function createVeilBreakMiddleware(options = {}) {
         (verdict.reasons.includes("TICKET_REPLAYED_OR_INVALID") || verdict.reasons.includes("REQUEST_BINDING_MISMATCH"))
       ) {
         extraHdrs["X-VB-Redirect-Get"] = "1";
+      }
+      if (silentReject) {
+        res.writeHead(403, { "Cache-Control": "no-store", "Content-Length": 0 });
+        res.end();
+        return true;
       }
       const body = exposeDebugHeaders
         ? {
@@ -1277,6 +1405,13 @@ function createVeilBreakMiddleware(options = {}) {
         : { ok: false, error: "VEILBREAK_DENIED" };
       sendJson(res, 403, body, extraHdrs, req.method === "HEAD", req);
       return true;
+    }
+
+    if (rateLimiter && enforcing) {
+      rateLimiter.recordSuccess({
+        ip: reqClientIp || resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies),
+        userAgent: reqUaStr,
+      });
     }
 
     if (
@@ -1305,6 +1440,7 @@ function createVeilBreakMiddleware(options = {}) {
 
   handle.mode = mode;
   handle.basePath = basePath;
+  handle.rateLimiter = rateLimiter;
   handle._trustedProxies = trustedProxies;
   handle._setPrePath = (req, p) => { prePathCache.set(req, p); };
   handle._getPrePath = (req) => prePathCache.get(req);
@@ -1331,6 +1467,7 @@ function createVeilBreakMiddleware(options = {}) {
       antiCdp,
       allowDevTools,
       attestSecret,
+      blockSoftwareWebgl,
       ...opts,
       ...(hasPresetOverride ? {} : { _preset: preset }),
     });
@@ -2031,6 +2168,7 @@ function createVeilBreakServer(options = {}) {
   return {
     server,
     mode,
+    rateLimiter: middleware.rateLimiter,
     listen(port = 8080, host = "127.0.0.1") {
       const rawHost = String(host || "127.0.0.1").trim() || "127.0.0.1";
       const listenHost =
@@ -2048,6 +2186,9 @@ function createVeilBreakServer(options = {}) {
       });
     },
     close() {
+      if (middleware.rateLimiter && typeof middleware.rateLimiter.flush === "function") {
+        try { middleware.rateLimiter.flush(); } catch {}
+      }
       return new Promise((resolve) => {
         if (typeof server.closeIdleConnections === "function") server.closeIdleConnections();
         server.close(() => resolve());

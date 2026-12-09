@@ -20775,6 +20775,7 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
   const unionSubpathKeys = new Set([
     ...Object.keys(require("../src/presets.js")),
     ...Object.keys(require("../src/probes.js")),
+    ...Object.keys(require("../src/rate-limit.js")),
     ...Object.keys(require("../src/middleware.js")),
     ...Object.keys(require("../src/browser-sdk.js")),
     ...Object.keys(require("../src/nl.js")),
@@ -21428,6 +21429,7 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
             'import * as root from "veilbreak";',
             'import { CLEAN_ASCII_PATH_RE, checkUnprotectedCrawlerOrCli, compileProtectedPathRules, evaluateRequestHeaders, evaluateTelemetry, isProtectedPath, verifyHandshakeProof } from "veilbreak/probes";',
             'import { createVeilBreakMiddleware } from "veilbreak/middleware";',
+            'import { createTrialRateLimiter, computeDynamicPowBits, DEFAULT_LOCKOUT_SCHEDULE_MS } from "veilbreak/rate-limit";',
             'import { buildBrowserGateScript, buildPlaygroundHtml, type VeilBreakBrowserApi } from "veilbreak/browser-sdk";',
             "const re: RegExp = root.CLEAN_ASCII_PATH_RE;",
             "const re2: RegExp = CLEAN_ASCII_PATH_RE;",
@@ -21441,11 +21443,14 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
             "const cdpBool: boolean = tel.cdpActive;",
             'const hs = verifyHandshakeProof({ mode: "strict", headers: {}, proof: null });',
             "const hsCdp: boolean = hs.cdpActive;",
-            'const mw = createVeilBreakMiddleware({ mode: "strict", trustProxy: null, store: null, onDetect: null });',
+            'const mw = createVeilBreakMiddleware({ mode: "strict", trustProxy: null, store: null, onDetect: null, trialRateLimit: true });',
+            "const rl = createTrialRateLimiter({ maxTrialsPerWindow: 6 });",
+            "const powB: number = computeDynamicPowBits(12, 2);",
+            "const sched: readonly number[] = DEFAULT_LOCKOUT_SCHEDULE_MS;",
             'const g: string = buildBrowserGateScript({ policyLocked: true, _shareBaseRealm: false });',
             'const p: string = buildPlaygroundHtml({ mode: "strict", allowDevTools: true });',
             "const api: VeilBreakBrowserApi | null = null;",
-            "void re; void re2; void c; void hit; void hdr; void flagsNum; void platStr; void cdpBool; void hsCdp; void mw; void g; void p; void api;",
+            "void re; void re2; void c; void hit; void hdr; void flagsNum; void platStr; void cdpBool; void hsCdp; void mw; void rl; void powB; void sched; void g; void p; void api;",
           ].join("\n")
         );
         const tscRes = cpMod.spawnSync(tscBin, ["-p", pathMod.join(tmpTsc, "tsconfig.json")], {
@@ -21534,4 +21539,171 @@ test("77. Keyed VB_HS_V4 hardware witnesses, Sec-CH-UA-Platform cross-check, ste
   assert.equal(stealthJs.includes(sec), false, "Stealth SDK MUST NOT embed plaintext attestSecret");
   assert.equal(stealthJs.includes("VB_HS_V3|"), false, "Keyed VB_HS_V4 SDK MUST omit VB_HS_V3 literal");
   assert.ok(stealthJs.includes("allow-same-origin"), "Fresh-realm iframe MUST apply sandbox='allow-same-origin' for extension isolation");
+});
+
+test("78. Progressive multi-trial rate limiter utility (veilbreak/rate-limit), dynamic PoW escalation, middleware 429 lockouts & CLI flags", async () => {
+  const { createTrialRateLimiter, computeDynamicPowBits, DEFAULT_LOCKOUT_SCHEDULE_MS } = require("../src/rate-limit.js");
+  const rootMod = require("../src/index.js");
+  assert.strictEqual(rootMod.createTrialRateLimiter, createTrialRateLimiter);
+  assert.strictEqual(rootMod.computeDynamicPowBits, computeDynamicPowBits);
+  assert.strictEqual(rootMod.DEFAULT_LOCKOUT_SCHEDULE_MS, DEFAULT_LOCKOUT_SCHEDULE_MS);
+  assert.equal(computeDynamicPowBits(12, 0), 12);
+  assert.equal(computeDynamicPowBits(12, 2, { stepBits: 2, maxBits: 18 }), 16);
+  assert.equal(computeDynamicPowBits(12, 10, { stepBits: 2, maxBits: 18 }), 18);
+
+  const lockouts = [];
+  const rl = createTrialRateLimiter({
+    windowMs: 60_000,
+    uaLockoutThreshold: 2,
+    ipHardThreshold: 3,
+    maxTrialsPerWindow: 6,
+    lockoutScheduleMs: [5_000, 15_000, 60_000],
+    powStepBits: 2,
+    maxPowBits: 18,
+    onLockout: (ev) => lockouts.push(ev),
+  });
+  let t = 1_000_000;
+  const uaA = "Chrome/146 A";
+  const uaB = "Chrome/145 B";
+
+  // Soft failure 1 escalates PoW without locking out yet
+  const f1 = rl.recordFailure({ ip: "198.51.100.10", userAgent: uaA, hard: false, reason: "BAD_TICKET", now: t });
+  assert.equal(f1.blocked, false);
+  assert.equal(rl.computePowBits(12, { ip: "198.51.100.10", userAgent: uaA, now: t }), 14);
+  assert.equal(rl.check({ ip: "198.51.100.10", userAgent: uaB, now: t }).allowed, true);
+
+  // Soft failure 2 triggers Tier-1 UA-scoped lockout (5s) without harming uaB on shared NAT
+  const f2 = rl.recordFailure({ ip: "198.51.100.10", userAgent: uaA, hard: false, reason: "BAD_TICKET", now: t + 100 });
+  assert.equal(f2.blocked, true);
+  assert.equal(f2.scope, "ua");
+  assert.equal(f2.tier, 1);
+  assert.equal(f2.lockoutMs, 5_000);
+  assert.equal(rl.check({ ip: "198.51.100.10", userAgent: uaA, now: t + 500 }).blocked, true);
+  assert.equal(rl.check({ ip: "198.51.100.10", userAgent: uaB, now: t + 500 }).allowed, true);
+
+  // After Tier-1 expires, next failure escalates to Tier-2 (15s)
+  const f3 = rl.recordFailure({ ip: "198.51.100.10", userAgent: uaA, hard: false, reason: "BAD_TICKET", now: t + 6_000 });
+  assert.equal(f3.blocked, true);
+  assert.equal(f3.tier, 2);
+  assert.equal(f3.lockoutMs, 15_000);
+
+  // 3 hard failures across distinct UAs trigger IP-wide lockout
+  rl.recordFailure({ ip: "203.0.113.55", userAgent: "rot-1", hard: true, reason: "WITNESS_FAIL", now: t });
+  rl.recordFailure({ ip: "203.0.113.55", userAgent: "rot-2", hard: true, reason: "WITNESS_FAIL", now: t + 100 });
+  const fIp = rl.recordFailure({ ip: "203.0.113.55", userAgent: "rot-3", hard: true, reason: "WITNESS_FAIL", now: t + 200 });
+  assert.equal(fIp.blocked, true);
+  assert.equal(fIp.scope, "ip");
+  assert.equal(rl.check({ ip: "203.0.113.55", userAgent: "brand-new-ua", now: t + 300 }).blocked, true);
+  assert.ok(rl.stats().totalLockouts >= 3);
+
+  // Manual ban / unban / recordSuccess / reset
+  rl.ban({ ip: "192.0.2.77", durationMs: 30_000, reason: "ADMIN_BAN", now: t });
+  assert.equal(rl.check({ ip: "192.0.2.77", userAgent: uaA, now: t + 100 }).blocked, true);
+  rl.unban({ ip: "192.0.2.77" });
+  assert.equal(rl.check({ ip: "192.0.2.77", userAgent: uaA, now: t + 100 }).allowed, true);
+  assert.ok(lockouts.length >= 3);
+
+  // Middleware integration: trialRateLimit locks out repeat failed /ticket + /api trials with 429 + Retry-After
+  const origin = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end('{"ok":true}');
+  });
+  await new Promise((r) => origin.listen(0, "127.0.0.1", r));
+  const srv = createVeilBreakServer({
+    target: `http://127.0.0.1:${origin.address().port}`,
+    mode: "strict",
+    protectedPaths: ["/api"],
+    trialRateLimit: { uaLockoutThreshold: 2, ipHardThreshold: 3, maxTrialsPerWindow: 4, lockoutScheduleMs: [10_000, 30_000] },
+  });
+  await srv.listen(0, "127.0.0.1");
+  const port = srv.server.address().port;
+  const reqHttp = (p, headers) =>
+    new Promise((resolve, reject) => {
+      const r = http.request({ host: "127.0.0.1", port, path: p, method: "GET", headers }, (res) => {
+        const ch = [];
+        res.on("data", (c) => ch.push(c));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(ch).toString("utf8") }));
+      });
+      r.on("error", reject);
+      r.end();
+    });
+  try {
+    assert.ok(srv.rateLimiter, "createVeilBreakServer MUST expose rateLimiter when trialRateLimit is configured");
+    const badHdrs = { "User-Agent": "curl/8.5.0" };
+    const r1 = await reqHttp("/__veilbreak/ticket", badHdrs);
+    assert.equal(r1.status, 403);
+    // Hard violation (weight 2) immediately triggers UA lockout -> next request MUST return 429 + Retry-After!
+    const r2 = await reqHttp("/__veilbreak/ticket", badHdrs);
+    assert.equal(r2.status, 429);
+    assert.ok(Number(r2.headers["retry-after"]) >= 1, "429 MUST include Retry-After header");
+    const rGate = await reqHttp("/__veilbreak/gate.js", badHdrs);
+    assert.equal(rGate.status, 429, "Locked-out attacker MUST also receive 429 on /gate.js");
+  } finally {
+    await srv.close();
+    origin.close();
+  }
+});
+
+test("Hardness Profiles, Persistent Disk IP/Subnet Ban Ledger & CLI Hardness Flags", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const { execFileSync } = require("node:child_process");
+  const {
+    HARDNESS_PROFILES,
+    VALID_HARDNESS_LEVELS,
+    resolveHardnessProfile,
+    parseScheduleMs,
+    createTrialRateLimiter,
+  } = require("../src/index.js");
+
+  assert.deepEqual(VALID_HARDNESS_LEVELS, ["relaxed", "standard", "strict", "hardened", "fortress"]);
+  assert.equal(HARDNESS_PROFILES.fortress.tarpitMs, 650);
+  assert.deepEqual(parseScheduleMs("1h,24h,7d,30d"), [3_600_000, 86_400_000, 604_800_000, 2_592_000_000]);
+
+  const prof = resolveHardnessProfile("hardened", { subnetHardThreshold: 2 });
+  assert.equal(prof.level, "hardened");
+  assert.equal(prof.subnetHardThreshold, 2);
+  assert.deepEqual(prof.lockoutScheduleMs, [900_000, 7_200_000, 86_400_000, 604_800_000]);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-ban-test-"));
+  const banFile = path.join(tmpDir, "bans.json");
+  try {
+    const now = Date.now();
+    const rl = createTrialRateLimiter({
+      hardness: "hardened",
+      subnetHardThreshold: 2,
+      persistPath: banFile,
+      persistDebounceMs: 0,
+    });
+    const f1 = rl.recordFailure({ ip: "198.51.100.41", userAgent: "bot-1", hard: true, reason: "CDP", now });
+    assert.equal(f1.blocked, true);
+    assert.equal(f1.lockoutMs, 900_000);
+    const hit = rl.check({ ip: "198.51.100.41", userAgent: "bot-2", now: now + 1000, recordHit: true });
+    assert.equal(hit.blocked, true);
+    assert.equal(hit.extendedByMs, 120_000);
+    rl.flush();
+
+    // Reload from disk across restart
+    const rl2 = createTrialRateLimiter({ hardness: "hardened", subnetHardThreshold: 2, persistPath: banFile, persistDebounceMs: 0 });
+    assert.equal(rl2.check({ ip: "198.51.100.41", userAgent: "bot-3", now: now + 2000 }).blocked, true);
+
+    // 2nd distinct offender in same /24 triggers subnet quarantine
+    const f2 = rl2.recordFailure({ ip: "198.51.100.42", userAgent: "bot-4", hard: true, reason: "CDP", now: now + 3000 });
+    assert.equal(f2.subnetBlocked, true);
+    assert.equal(rl2.check({ ip: "198.51.100.200", userAgent: "fresh-ua", now: now + 4000 }).scope, "subnet");
+
+    // Middleware accepts hardness option directly
+    const mw = createVeilBreakMiddleware({ mode: "strict", hardness: "fortress" });
+    assert.ok(mw.rateLimiter);
+    assert.equal(mw.rateLimiter.profile.level, "fortress");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const helpOut = execFileSync(process.execPath, [path.resolve(__dirname, "../bin/veilbreak.js"), "--help"], { encoding: "utf8" });
+  assert.ok(helpOut.includes("--hardness"));
+  assert.ok(helpOut.includes("--ban-file"));
+  assert.ok(helpOut.includes("--ban-schedule"));
+  assert.ok(helpOut.includes("--subnet-threshold"));
+  assert.ok(helpOut.includes("--tarpit-ms"));
 });

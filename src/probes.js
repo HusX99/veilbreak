@@ -1313,6 +1313,7 @@ function verifyHandshakeProof({
   antiCdp,
   allowDevTools,
   attestSecret = "",
+  blockSoftwareWebgl = false,
   skipHeaderChecks = false,
   _preset = null,
   _headersPrevalidated = false,
@@ -1461,6 +1462,13 @@ function verifyHandshakeProof({
           reasons.push("WEBGL_HARDWARE_COHERENCE_LIE");
           score += 4;
         }
+        if (
+          (blockSoftwareWebgl || m === "paranoid") &&
+          /SwiftShader|Subzero|llvmpipe|Mesa OffScreen|Software Rasterizer|Microsoft Basic Render Driver/i.test(wr)
+        ) {
+          if (!reasons.includes("HEADLESS_SOFTWARE_WEBGL")) reasons.push("HEADLESS_SOFTWARE_WEBGL");
+          score += 6;
+        }
       }
       if (m === "paranoid" && preset.antiCdp && (autoCdpFlags || (!preset.allowDevTools && cdpActive))) {
         if (!reasons.includes("CDP_ACTIVE_DENIED")) reasons.push("CDP_ACTIVE_DENIED");
@@ -1482,7 +1490,11 @@ function verifyHandshakeProof({
     reasons.includes("CL_TE_SMUGGLING") ||
     reasons.includes("METHOD_OVERRIDE_DENIED") ||
     reasons.includes("PROXY_HEADER_LEAK") ||
-    reasons.includes("CDP_ACTIVE_DENIED");
+    reasons.includes("CDP_ACTIVE_DENIED") ||
+    ((m === "strict" || m === "paranoid") &&
+      (reasons.includes("NATIVE_FUNCTION_TAMPERED") ||
+        reasons.includes("WORKER_REALM_CONTRADICTION") ||
+        (Boolean(blockSoftwareWebgl || m === "paranoid") && reasons.includes("HEADLESS_SOFTWARE_WEBGL"))));
   const blocked = m !== "monitor" && (score >= threshold || hardFail);
   return {
     ok: !blocked,

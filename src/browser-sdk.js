@@ -53,8 +53,16 @@ function compactGeneratedJs(src) {
   const lines = String(src || "").split("\n");
   const out = [];
   for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
+    let trimmed = lines[i].trim();
     if (!trimmed || trimmed.startsWith("//")) continue;
+    if (!/['"`\/]/.test(trimmed) && !trimmed.includes("POLICY_LOCKED")) {
+      trimmed = trimmed
+        .replace(/ (===|!==|==|!=|<=|>=|=>|\+=|-=|=|\?|:|<|>) /g, "$1")
+        .replace(/([,;]) /g, "$1")
+        .replace(/\) \{/g, "){")
+        .replace(/\} else \{/g, "}else{")
+        .replace(/\bif \(/g, "if(");
+    }
     out.push(trimmed);
   }
   return out.join("\n");
@@ -82,6 +90,7 @@ function buildBrowserGateScript({
   embedded = false,
   stealthMode = false,
   attestSecret = "",
+  blockSoftwareWebgl = false,
   _shareBaseRealm = false,
   includeTicketPow = !unified,
   sri = false,
@@ -100,6 +109,7 @@ function buildBrowserGateScript({
   const susClickTtl = Number.isFinite(userGestureWindowMs) && userGestureWindowMs > 1_500 ? Math.round(userGestureWindowMs) : 15_000;
   const isPolicyLocked = Boolean(policyLocked || unified || sri);
   const isStealthMode = Boolean(stealthMode);
+  const effectiveBlockSoftwareWebgl = Boolean(blockSoftwareWebgl || defaultMode === "paranoid");
   const _attestKeyBuf = normalizeAttestKey(attestSecret);
   const _attestKeyParts = _attestKeyBuf ? encodeXorKeyParts(_attestKeyBuf) : null;
   const needFullPathAndPow = !unified || Boolean(includeTicketPow);
@@ -513,6 +523,7 @@ function buildBrowserGateScript({
   const BASE = ${escapeInlineJson(normBase)};
   const VERSION = ${escapeInlineJson(pkgVersion)};
   const POLICY_LOCKED = ${escapeInlineJson(isPolicyLocked)};
+  const _BSW = ${escapeInlineJson(effectiveBlockSoftwareWebgl)};
   const _PGP = ${escapeInlineJson(normPlayPath)};
   const SUSPICIOUS_CLICK_TTL_MS = ${susClickTtl};
 
@@ -533,10 +544,7 @@ function buildBrowserGateScript({
   let _pG = false;
 
   // Fail-closed pre-existing global & customElement check (runs in BOTH standalone AND embedded unified bundles!)
-  // Benign coexistence cases:
-  // (1) Standalone unified /__veilbreak/gate.js (or data-unified="true") running AFTER unified guard.js mounted frozen VeilBreak(unified:true) + ProxySnare -> clean exit!
-  // (2) Embedded unified bundle running AFTER a verified same-origin /gate.js (confirmed via Resource Timing) mounted matching frozen VeilBreak + __VEILBREAK_INTERNAL__ (unified:true)!
-  try {
+  ${stealthMode && unified ? "" : `try {
     const exVbD = _gopd(window, "VeilBreak"), existingCe = typeof customElements !== "undefined" ? customElements.get("veil-break") : null, exID = _SF ? _gopd(window, _SF("__VEILBREAK_INTERNAL__")) : null;
     if (!_isEmbeddedUnified && UNIFIED_MODE && exVbD && exVbD.configurable === false && exVbD.writable === false && exVbD.value && _q6(exVbD.value) && exVbD.value.unified === true && _gopd(window, "ProxySnare")) return;
     if (exVbD || existingCe || exID) {
@@ -576,7 +584,7 @@ function buildBrowserGateScript({
         if (_SF) try { _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
       }
     }
-  } catch { _bridgeTampered = true; }
+  } catch { _bridgeTampered = true; }`}
 
   const V_MD = _oc(null), MODE_RANK = _oc(null);
   V_MD.off = V_MD.monitor = V_MD.balanced = V_MD.strict = V_MD.paranoid = 1;
@@ -893,8 +901,17 @@ ${openBaseRealmCode}
   function probeCdpWithConsole(exR, force = false) {
     const rPb = (fn, ctx) => {
       let tripped = false;
-      try { const e = new _Error(); _qu(e, "stack", () => { tripped = true; return ""; }); _ra(fn, ctx, [e]); return { ok: true, tripped }; }
-      catch { return { ok: false, tripped: false }; }
+      try {
+        const e = new _Error(); _qu(e, "stack", () => { tripped = true; return ""; }); _ra(fn, ctx, [e]);
+        if (!tripped) {
+          const pd = _gopd(_Error, "prepareStackTrace");
+          if (pd && (!pd.writable || pd.get || pd.set)) return { ok: false, tripped: true };
+          const pv = pd ? _Error.prepareStackTrace : undefined;
+          try { _Error.prepareStackTrace = () => { tripped = true; return ""; }; _ra(fn, ctx, [new _Error("p")]); }
+          finally { try { if (pd) _Error.prepareStackTrace = pv; else delete _Error.prepareStackTrace; } catch {} }
+        }
+        return { ok: true, tripped };
+      } catch { return { ok: false, tripped: false }; }
     };
     if (_cDb && !exR) { const rp = rPb(_cDb, console); return rp.ok ? { tripped: rp.tripped, consoleTampered: false } : { tripped: !D_D, consoleTampered: true }; }
     const cRm = (realm) => {
@@ -959,7 +976,7 @@ ${openBaseRealmCode}
         _vj(val);
       };
       try {
-        const src = "self.onmessage=()=>{const o={ua:navigator.userAgent,pl:navigator.platform,hw:navigator.hardwareConcurrency,wd:Boolean(navigator.webdriver),oc:1,wr:''};try{if(typeof OffscreenCanvas!=='undefined'){const c=new OffscreenCanvas(32,32),x=c.getContext('2d');if(x){x.fillStyle='#808080';x.fillRect(0,0,32,32);const d=x.getImageData(0,0,32,32).data,u=Object.create(null);let n=0;for(let i=0;i<d.length;i+=4){const k=(d[i]<<16)|(d[i+1]<<8)|d[i+2];if(!u[k]){u[k]=1;n++;}}o.oc=n;}const c2=new OffscreenCanvas(32,32),g=c2.getContext('webgl2',{powerPreference:'default'})||c2.getContext('webgl',{powerPreference:'default'});if(g){const db=g.getExtension('WEBGL_debug_renderer_info');if(db)o.wr=String(g.getParameter(db.UNMASKED_RENDERER_WEBGL)||'');const lc=g.getExtension('WEBGL_lose_context');if(lc)lc.loseContext();}}}catch(_){}self.postMessage(o);};";
+        const src = "self.onmessage=()=>{const o={ua:navigator.userAgent,pl:navigator.platform,hw:navigator.hardwareConcurrency,wd:Boolean(navigator.webdriver),oc:1,wr:'',cdp:0,sd:1};try{let t=0;const p=Object.getOwnPropertyDescriptor(Error,'prepareStackTrace');if(!p||(p.writable&&!p.get&&!p.set)){const v=p?Error.prepareStackTrace:void 0;try{Error.prepareStackTrace=()=>{t=1;return '';};console.debug(new Error('p'));}finally{try{if(p)Error.prepareStackTrace=v;else delete Error.prepareStackTrace;}catch(_){}}}o.cdp=t;}catch(_){}try{const d=typeof SubtleCrypto!=='undefined'&&SubtleCrypto.prototype&&SubtleCrypto.prototype.decrypt;if(typeof d==='function')o.sd=('prototype' in d)||!/^function\\s+decrypt\\s*\\(\\s*\\)\\s*\\{\\s*\\[native code\\]\\s*\\}$/.test(Function.prototype.toString.call(d))?0:1;}catch(_){}try{if(typeof OffscreenCanvas!=='undefined'){const c=new OffscreenCanvas(32,32),x=c.getContext('2d');if(x){x.fillStyle='#808080';x.fillRect(0,0,32,32);const d=x.getImageData(0,0,32,32).data,u=Object.create(null);let n=0;for(let i=0;i<d.length;i+=4){const k=(d[i]<<16)|(d[i+1]<<8)|d[i+2];if(!u[k]){u[k]=1;n++;}}o.oc=n;}const g=new OffscreenCanvas(32,32).getContext('webgl2')||new OffscreenCanvas(32,32).getContext('webgl');if(g){const db=g.getExtension('WEBGL_debug_renderer_info');if(db)o.wr=String(g.getParameter(db.UNMASKED_RENDERER_WEBGL)||'');const lc=g.getExtension('WEBGL_lose_context');if(lc)lc.loseContext();}}}catch(_){}postMessage(o);};";
         url = _ra(_uCO, _URL, [new _Blob([src], { type: "application/javascript" })]);
         w = new _Wk(url);
         tm = _setTimeout ? _ra(_setTimeout, window, [() => done(null), timeoutMs]) : null;
@@ -1085,6 +1102,18 @@ ${openBaseRealmCode}
         const fOW = fW?.HTMLElement?.prototype ? (_gopd(fW.HTMLElement.prototype, "offsetWidth")?.get || null) : null;
         const lOW = _He?.prototype ? (_gopd(_He.prototype, "offsetWidth")?.get || null) : null;
         aF(_oWG, fOW, "offsetWidth", true); aF(lOW, fOW, "offsetWidth", true);
+        const _cN = (o, fo, ns) => { if (!o || !fo) return; for (let j = 0; j < ns.length; j++) { const n = ns[j], f = o[n], ff = fo[n]; if (_isF(ff)) { if (("prototype" in ff) || !isNativeNamed(ff, n, fTS, fE, _ra) || !_isF(f) || ("prototype" in f)) { mkT(); break; } aC(f, n); } } };
+        if (typeof SubtleCrypto === "function" && SubtleCrypto.prototype) {
+          _cN(SubtleCrypto.prototype, fW?.SubtleCrypto?.prototype, "decrypt,encrypt,wrapKey,unwrapKey,generateKey,exportKey,importKey,deriveBits,deriveKey,verify,sign,digest".split(","));
+          const sb = typeof crypto !== "undefined" && crypto && crypto.subtle;
+          if (sb && fW?.SubtleCrypto?.prototype && (_gP(sb) !== SubtleCrypto.prototype || _ra(_hO, sb, ["decrypt"]) || _ra(_hO, sb, ["importKey"]) || _ra(_hO, sb, ["deriveKey"]))) mkT();
+        }
+        _cN(typeof Response === "function" && Response.prototype, fW?.Response?.prototype, ["arrayBuffer", "text", "json", "blob", "clone"]);
+        _cN(typeof TextDecoder === "function" && TextDecoder.prototype, fW?.TextDecoder?.prototype, ["decode"]);
+        _cN(typeof JSON !== "undefined" && JSON, fW?.JSON, ["parse", "stringify"]);
+        _cN(_URL, fW?.URL, ["createObjectURL", "revokeObjectURL"]);
+        _cN(typeof DOMParser === "function" && DOMParser.prototype, fW?.DOMParser?.prototype, ["parseFromString"]);
+        _cN(typeof WebAssembly !== "undefined" && WebAssembly, fW?.WebAssembly, ["instantiate", "instantiateStreaming", "compile"]);
         for (let i = 0; i < cfL && !d.nativeFunctionTampered; i++) {
           const fn = cfF[i], en = cfN[i], re = cfG[i] ? _q2 : _NATIVE_FN_RE;
           if (!_isF(fn)) continue;
@@ -1239,15 +1268,18 @@ ${openBaseRealmCode}
       if (w) {
         d.workerOk = true; wWr = _isS(w.wr) ? w.wr : ""; d.offscreenCanvasUniqueColors = w.oc || 1;
         const nB = !(isBrave && cNt()), d3 = /Direct3D11|D3D11|Direct3D9/i, ap = /Apple GPU|Apple M\\d|Intel Iris OpenGL Engine/i;
-        if ((w.pl && rPl && w.pl !== rPl) || (nB && w.hw && navigator.hardwareConcurrency && w.hw !== navigator.hardwareConcurrency) || (w.ua && _ua && w.ua !== _ua) || (nB && wWr && d.webglRenderer && ((d3.test(d.webglRenderer) !== d3.test(wWr)) || (ap.test(d.webglRenderer) !== ap.test(wWr)))) || (antiCdp && w.wd && !d.webdriver)) {
+        if ((w.pl && rPl && w.pl !== rPl) || (nB && w.hw && navigator.hardwareConcurrency && w.hw !== navigator.hardwareConcurrency) || (w.ua && _ua && w.ua !== _ua) || (nB && wWr && d.webglRenderer && ((d3.test(d.webglRenderer) !== d3.test(wWr)) || (ap.test(d.webglRenderer) !== ap.test(wWr)))) || (antiCdp && w.wd && !d.webdriver) || (w.sd === 0)) {
           d.workerRealmContradiction = true; sc += 4; fl |= 2048; rs.push("WORKER_REALM_CONTRADICTION");
+        }
+        if (antiCdp && w.cdp === 1 && !d.cdpRuntimeEnable && cdpW > 0) {
+          d.cdpRuntimeEnable = true; sc += cdpW; fl |= 128; rs.push("CDP_RUNTIME_ENABLE");
         }
       }
     } catch {}
     let swGl = false;
     try {
-      swGl = /SwiftShader|llvmpipe|Mesa OffScreen|Software Rasterizer/i.test(d.webglRenderer || wWr);
-      if (antiCdp && swGl && (d.webdriver || d.automationGlobalArtifact || (/Chrome\\//.test(_ua) && typeof window.chrome === "undefined"))) {
+      swGl = /SwiftShader|Subzero|llvmpipe|Mesa OffScreen|Software Rasterizer|Microsoft Basic Render Driver/i.test(d.webglRenderer || wWr);
+      if (antiCdp && swGl && (_BSW || mode === "paranoid" || d.webdriver || d.automationGlobalArtifact || (/Chrome\\//.test(_ua) && typeof window.chrome === "undefined"))) {
         d.softwareWebglHeadless = true; sc += 3; fl |= 32768; rs.push("HEADLESS_SOFTWARE_WEBGL");
       }
     } catch {}
@@ -1276,11 +1308,11 @@ ${openBaseRealmCode}
       const _vk = !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) && (navigator.maxTouchPoints || 0) <= 1 && screen.width >= 600 && screen.height >= 400;
       const dpr = window.devicePixelRatio || 1;
       if (_vk && !isDS && Math.abs(dpr - Math.round(dpr)) < 1e-6) {
+        if (!/Firefox\\//.test(navigator.userAgent) && (window.outerWidth > screen.width + 16 || window.outerHeight > screen.height + 16 || (screen.width === window.innerWidth && screen.height === window.innerHeight && window.outerHeight > window.innerHeight))) return 2;
         const _vf = screen.availWidth && window.outerWidth >= screen.availWidth - 4 && screen.availHeight && window.outerHeight >= screen.availHeight - 4;
         const _vl = window.screenX === 0 && window.screenY === 0 && ((window.innerWidth === 1280 && window.innerHeight === 720) || (window.innerWidth === 800 && window.innerHeight === 600));
-        if (!_vf && window.outerWidth > 0 && window.outerWidth === window.innerWidth && window.outerHeight === window.innerHeight && (window.outerWidth < screen.width - 80 || window.outerHeight < screen.height - 120)) {
-          return _vl ? 2 : 1;
-        }
+        if (_BSW && window.outerWidth > 0 && window.outerWidth === window.innerWidth && window.outerHeight === window.innerHeight && screen.availWidth === screen.width && screen.availHeight === screen.height) return 2;
+        if (!_vf && window.outerWidth > 0 && window.outerWidth === window.innerWidth && window.outerHeight === window.innerHeight && (window.outerWidth < screen.width - 80 || window.outerHeight < screen.height - 120)) return _vl ? 2 : 1;
       }
     } catch {}
     return 0;
@@ -1348,7 +1380,7 @@ ${openBaseRealmCode}
   }
 
   // Drop-in <veil-break mode="strict">...</veil-break> Closed Shadow DOM Web Component (React 18 reconnect-safe)
-  if (!STEALTH_MODE && typeof customElements !== "undefined" && !customElements.get("veil-break")) {
+  ` + (stealthMode ? "" : `if (typeof customElements !== "undefined" && !customElements.get("veil-break")) {
     class VeilBreakElement extends HTMLElement {
       async connectedCallback() {
         if (this._vbDone) return;
@@ -1381,7 +1413,7 @@ ${openBaseRealmCode}
       }
     }
     customElements.define("veil-break", VeilBreakElement);
-  }` + (unified ? "" : `
+  }`) + (unified ? "" : `
 
   const BSL = BASE + "/";
   const _CCP = /^\\/(?:[A-Za-z0-9_~:@!$&'()*+,=-]+(?:\\.[A-Za-z0-9_~:@!$&'()*+,=-]+)*(?:\\/[A-Za-z0-9_~:@!$&'()*+,=-]+(?:\\.[A-Za-z0-9_~:@!$&'()*+,=-]+)*)*\\/?)?$/;
@@ -1485,14 +1517,14 @@ ${openBaseRealmCode}
           if (_cFR) _ra(_cFR, ctx, [0, 0, 16, 16]); else ctx.fillRect(0, 0, 16, 16);
           const im = _cGI ? _ra(_cGI, ctx, [0, 0, 16, 16]) : ctx.getImageData(0, 0, 16, 16);
           if (im && im.data && im.data.length === 1024) {
-            wc = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg("C2D|" + ch + "|"), new _U8(im.data.buffer, im.data.byteOffset, 1024)))), [0, 32]);
+            wc = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg(_xS([25, 104, 30, 38]) + ch + "|"), new _U8(im.data.buffer, im.data.byteOffset, 1024)))), [0, 32]);
           }
         }
       } catch {}
     }
     if (base._aud && base._aud.length === 2048) {
       try {
-        wa = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg("AUD|" + ch + "|"), base._aud))), [0, 32]);
+        wa = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg(_xS([27, 15, 30, 38]) + ch + "|"), base._aud))), [0, 32]);
       } catch {}
     }
     if (!base._gPb) {
@@ -1510,7 +1542,7 @@ ${openBaseRealmCode}
           glW.clear(glW.COLOR_BUFFER_BIT);
           const px = new _U8(1024);
           if (glR) _ra(glR, glW, [0, 0, 16, 16, glW.RGBA, glW.UNSIGNED_BYTE, px]); else glW.readPixels(0, 0, 16, 16, glW.RGBA, glW.UNSIGNED_BYTE, px);
-          wg = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg("GL|" + ch + "|"), px))), [0, 32]);
+          wg = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg(_xS([29, 22, 38]) + ch + "|"), px))), [0, 32]);
         }
       } catch {}
       finally { if (glW) try { const l = glEW ? _ra(glEW, glW, ["WEBGL_lose_context"]) : glW.getExtension("WEBGL_lose_context"); if (l) l.loseContext(); } catch {} }
@@ -1528,7 +1560,7 @@ ${openBaseRealmCode}
           rt.appendChild(dv);
           try {
             const rc = dv.getBoundingClientRect();
-            wd = _ra(_sSl, await sha256Hex("DOM|" + ch + "|" + rc.left.toFixed(4) + "|" + rc.top.toFixed(4) + "|" + rc.width.toFixed(4) + "|" + rc.height.toFixed(4)), [0, 32]);
+            wd = _ra(_sSl, await sha256Hex(_xS([30, 21, 23, 38]) + ch + "|" + rc.left.toFixed(4) + "|" + rc.top.toFixed(4) + "|" + rc.width.toFixed(4) + "|" + rc.height.toFixed(4)), [0, 32]);
           } finally { dv.remove(); }
         }
       } catch {}
@@ -2871,7 +2903,9 @@ ${openBaseRealmCode}
       try { res = await verify({ mode: DM, antiCdp: _DC }); }
       catch { res = { ok: false, blocked: true, score: 6, threshold: tF(DM), mode: DM, reasons: ["VERIFY_ERROR"], details: {} }; }
       try {
-        if (!STEALTH_MODE) window.__VEILBREAK_RESULT__ = res;
+        ${stealthMode ? `if (res.blocked && res.score >= Math.max(4, res.threshold) && document.body) {
+          document.body.replaceChildren();
+        }` : `window.__VEILBREAK_RESULT__ = res;
         if (res.blocked && res.score >= Math.max(4, res.threshold) && document.body) {
           const mk = (t, css, txt) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (txt) e.textContent = txt; return e; };
           const box = mk("div", "max-width:540px;padding:28px;border:1px solid #ef4444;border-radius:12px;background:#111827;");
@@ -2883,7 +2917,7 @@ ${openBaseRealmCode}
           );
           document.body.style.cssText = "background:#0b0f19;color:#f8fafc;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;";
           document.body.replaceChildren(box);
-        }
+        }`}
       } catch {}
     };
     if (document.readyState === "loading") _q3(document, "DOMContentLoaded", runPageBlock, { once: true });
@@ -2892,8 +2926,8 @@ ${openBaseRealmCode}
   }
 
   const vbApi = _of({
-    verify,
-    collectHandshakeProof,
+    verify: verify,
+    ${stealthMode && unified ? "_hp: collectHandshakeProof," : "collectHandshakeProof: collectHandshakeProof,"}
     detectCdpActive: (opts = true) => detectCdpActive(opts),
     evaluateClick: (ev, el, mode) => evInt(captureInteraction(ev, el, true), mode || DM),
     getLastInteraction: () => gFLC(false),
@@ -2924,33 +2958,31 @@ ${openBaseRealmCode}
       _bridgeTampered = true;
     }
   }
-  if (!STEALTH_MODE) {
-    try {
-      if (_SF) {
-        const _v13 = _SF("__VEILBREAK_INTERNAL__");
-        if (_ra(_hO, window, [_v13])) {
-          if (!_pG) {
-            _bridgeTampered = true;
-            try { _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
-          }
-        } else {
-          _dD(window, _v13, vbApi, false, false, false);
+  ${stealthMode ? "" : `try {
+    if (_SF) {
+      const _v13 = _SF("__VEILBREAK_INTERNAL__");
+      if (_ra(_hO, window, [_v13])) {
+        if (!_pG) {
+          _bridgeTampered = true;
+          try { _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
         }
-      }
-    } catch {
-      if (!_pG) {
-        _bridgeTampered = true;
-        try { if (_SF) _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
+      } else {
+        _dD(window, _v13, vbApi, false, false, false);
       }
     }
-    try {
-      _dD(window, "VeilBreak", vbApi, false, false, true);
-    } catch {
-      if (!_pG) {
-        _bridgeTampered = true;
-      }
+  } catch {
+    if (!_pG) {
+      _bridgeTampered = true;
+      try { if (_SF) _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
     }
   }
+  try {
+    _dD(window, "VeilBreak", vbApi, false, false, true);
+  } catch {
+    if (!_pG) {
+      _bridgeTampered = true;
+    }
+  }`}
   // Pre-warm hardware probes off the render-blocking <head> critical path (zero FCP stall while intrinsics & fetch/XHR are already locked!)
   if (UNIFIED_MODE && DM !== "off") {
     const _vu = () => {

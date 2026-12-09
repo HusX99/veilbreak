@@ -4,3 +4,5 @@ node_modules/
 downloaded_files/
 dist/
 *.tgz
+bans.json
+*.bans.json

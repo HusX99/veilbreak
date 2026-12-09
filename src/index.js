@@ -31,6 +31,17 @@ const {
 const { buildBrowserGateScript, buildPlaygroundHtml } = require("./browser-sdk.js");
 const { createVeilBreakMiddleware, createVeilBreakServer, injectGateIntoHtml } = require("./middleware.js");
 const { compileNaturalLanguage } = require("./nl.js");
+const {
+  DEFAULT_LOCKOUT_SCHEDULE_MS,
+  HARDNESS_PROFILES,
+  VALID_HARDNESS_LEVELS,
+  normalizeHardnessLevel,
+  parseScheduleMs,
+  resolveHardnessProfile,
+  extractSubnetKey,
+  computeDynamicPowBits,
+  createTrialRateLimiter,
+} = require("./rate-limit.js");
 
 module.exports = {
   PROXY_LEAK_HEADERS,
@@ -66,5 +77,14 @@ module.exports = {
   createVeilBreakServer,
   injectGateIntoHtml,
   compileNaturalLanguage,
+  DEFAULT_LOCKOUT_SCHEDULE_MS,
+  HARDNESS_PROFILES,
+  VALID_HARDNESS_LEVELS,
+  normalizeHardnessLevel,
+  parseScheduleMs,
+  resolveHardnessProfile,
+  extractSubnetKey,
+  computeDynamicPowBits,
+  createTrialRateLimiter,
   sha256Hex,
 };

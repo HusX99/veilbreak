@@ -1,5 +1,6 @@
 import type * as http from "node:http";
 import type { NormalizedVeilBreakMode, VeilBreakMode, VeilBreakPreset, VeilBreakHandshakeProof, VeilBreakVerdict } from "./probes.js";
+import type { TrialRateLimiter, TrialRateLimiterOptions } from "./rate-limit.js";
 
 export interface VeilBreakRequest extends http.IncomingMessage {
   originalUrl?: string;
@@ -25,6 +26,8 @@ export interface VeilBreakMiddlewareOptions {
   unified?: boolean;
   stealthMode?: boolean;
   attestSecret?: Buffer | string;
+  trialRateLimit?: boolean | TrialRateLimiterOptions;
+  rateLimiter?: TrialRateLimiter | null;
   includeTicketPow?: boolean;
   userGestureWindowMs?: number;
   enablePlayground?: boolean;
@@ -55,6 +58,7 @@ export interface VeilBreakMiddleware {
   (req: VeilBreakRequest, res: http.ServerResponse, next?: (err?: unknown) => void): Promise<boolean>;
   mode: NormalizedVeilBreakMode;
   basePath: string;
+  rateLimiter: TrialRateLimiter | null;
   gateSri: string;
   gateVersion: string;
   gateJs: string;
@@ -76,6 +80,7 @@ export interface VeilBreakMiddleware {
 export interface VeilBreakServer {
   server: http.Server;
   mode: NormalizedVeilBreakMode;
+  rateLimiter: TrialRateLimiter | null;
   listen(port?: number, host?: string): Promise<string>;
   close(): Promise<void>;
 }

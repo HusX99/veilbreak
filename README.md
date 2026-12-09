@@ -38,7 +38,8 @@
 - **Zero-FP Privacy, Accessibility & Mobile Engineering**: Exempts clean native Brave Shields deterministic LSB farbling, Safari zoom, Firefox custom-font accessibility & RFP, Linux Wayland, VoiceOver/NVDA/JAWS screen readers, MacBook touchpad taps, and Sentry/Datadog wrapped `console.debug`; honors Express `app.set("trust proxy", ...)`; automatically retries `X-VB-Retry-Ticket: 1` on mobile Wi-Fi↔5G IP roaming and same-origin `GET`/`HEAD` redirects in both `fetch()` and `XMLHttpRequest`.
 - **Firecrawl & AI-Crawler Denial + Unified `VB_HS_V3` Bridge**: Blocks `Firecrawl`, `Apify`, `Browserless`, `Stagehand`, `GPTBot`, `ClaudeBot`, `x-firecrawl-*`, etc. by default (`blockAiCrawlers: false` to opt out), and exposes `collectHandshakeProof(challenge)` / `verifyHandshakeProof()` over a private per-page bridge token so `proxysnare/unified` binds real-browser verification directly into `POST /__proxysnare/handshake`.
 - **Hardened IP + UA + PoW + Method/Path-Bound One-Time Tickets (`VB_ATTEST_V2`) & Pluggable Store**: Supports optional multi-worker async `store` adapter (`get`/`set`/`take`/`delete`) and content-hashed `?v=<hash12>` immutable `gate.js` with `sha384` SRI.
-- **Modular Subpath Exports & Bundled `.d.ts`**: Import `veilbreak/presets`, `veilbreak/probes`, `veilbreak/middleware`, `veilbreak/browser-sdk`, or `veilbreak/nl` with TypeScript declarations.
+- **Modular Subpath Exports & Bundled `.d.ts`**: Import `veilbreak/presets`, `veilbreak/probes`, `veilbreak/middleware`, `veilbreak/browser-sdk`, `veilbreak/rate-limit`, or `veilbreak/nl` with TypeScript declarations.
+- **Parameterized Hardness Profiles & Persistent Hard IP/Subnet Penalties (`veilbreak/rate-limit`)**: Select from 5 built-in hardness tiers (`relaxed`, `standard`, `strict`, `hardened`, `fortress`) or override every parameter individually via JS options or CLI flags (`--hardness`, `--ban-file`, `--ban-schedule`, `--ip-hard-threshold`, `--subnet-threshold`, `--tarpit-ms`) — featuring atomic `0600` disk persistence across restarts, steep repeat-offender escalation (`15m → 2h → 24h → 7d` or `1h → 24h → 7d → 30d`), `/24` IPv4 & `/48` IPv6 subnet quarantine, and anti-hammering ban extension.
 
 ---
 
@@ -126,6 +127,8 @@ const { createVeilBreakMiddleware } = require("veilbreak/middleware"); // or req
 const app = express();
 app.use(createVeilBreakMiddleware({
   mode: "strict",              // "strict" (>=2) | "balanced" (>=4) | "monitor" ("observe") | "off"
+  hardness: "hardened",        // "relaxed" | "standard" | "strict" | "hardened" | "fortress"
+  trialRateLimit: { persistPath: "/var/lib/veilbreak/bans.json" },
   protectedPaths: ["/api"],
   trustProxy: ["127.0.0.1", "10.0.0.0/8"],
   antiCdp: true,               // set false in dev/staging if DevTools stays open
@@ -162,6 +165,20 @@ app.use(createVeilBreakMiddleware({
 | **`paranoid`** | `>= 2` | `14` | On | `+6` *(hard-fail unless `allowDevTools: true`)* | On *(only at score `>= 4`)* | Maximum anti-CDP / anti-automation hardening |
 
 *HTTP operational status codes: `403` (blocked / invalid or replayed ticket / failed PoW), `429` (per-IP `/ticket` rate limit exceeded), `503` (ticket store capacity reached — fails closed).*
+
+### Parameterized Hardness Profiles & Persistent IP/Subnet Penalties
+
+Dial repeat-offender penalties independently of probe mode using `--hardness <relaxed|standard|strict|hardened|fortress>` (or `createTrialRateLimiter({ hardness, persistPath })`):
+
+| Hardness | Escalating IP Ban Schedule | Hard IP Threshold | `/24` & `/48` Subnet Quarantine | Anti-Hammering Extend | Tarpit |
+| :--- | :--- | :-: | :-: | :-: | :-: |
+| **`relaxed`** | `30s → 2m → 10m` | `3` | Off | Off | `0 ms` |
+| **`standard`** | `2m → 15m → 1h → 6h` | `2` | Off | Off | `0 ms` |
+| **`strict`** | `10m → 1h → 6h → 24h` | `1` | `4` offenders | `+60 s` | `0 ms` |
+| **`hardened`** | **`15m → 2h → 24h → 7d`** | **`1`** | **`3` offenders** | **`+120 s`** | `0 ms` |
+| **`fortress`** | **`1h → 24h → 7d → 30d`** | **`1`** | **`2` offenders** | **`+300 s`** | **`650 ms`** |
+
+CLI override flags: `--hardness`, `--ban-file <path>`, `--ban-schedule 15m,2h,24h,7d`, `--ip-hard-threshold <n>`, `--subnet-threshold <n>`, `--tarpit-ms <ms>`.
 
 ### Important Security & Operational Caveats
 - **Client-Side Telemetry Scope (`VB_ATTEST_V2` / `VB_HS_V3`):** Defeats out-of-the-box `curl`, Firecrawl/AI scrapers, headless/stealth browsers, and Caido/Burp Repeater replay/path-tampering workflows. However, because probe execution runs inside client JavaScript, a dedicated adversary who reverse-engineers `gate.js`, forges complete desktop browser headers + Fetch Metadata, solves `VB_POW_V2`, and submits synthetic `s=0, f=0` JSON operates at the irreducible client-side boundary. Pair with **ProxySnare (`createUnifiedShield`)**, authentication, rate limiting, and server-side business rules.
@@ -201,7 +218,7 @@ node benchmarks/run_live_benchmark.js
 - **[Live Benchmark Raw Results](benchmarks/results.json)** — Historical machine-readable JSON output from the archived 19-browser benchmark run.
 
 Companion repositories:
-- **[Vibe-Slayer](https://github.com/HusX99/vibe-slayer)** — Zero-dependency Rust + C99 asset, binary, website/Web Component, AI weight, and zero-geometry 3D stream protection platform.
+- **[VibeSlayer](https://github.com/HusX99/vibe-slayer)** — Zero-dependency Rust + C99 asset, binary, website/Web Component, AI weight, and zero-geometry 3D stream protection platform.
 - **[ProxySnare](https://github.com/HusX99/proxysnare)** — Standalone reverse-proxy shield and middleware defending browser APIs against `curl` and Caido/Burp Repeater via ephemeral `PS_ECDH_V2`.
 
 ---

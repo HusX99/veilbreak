@@ -29,6 +29,10 @@
       "types": "./src/nl.d.ts",
       "default": "./src/nl.js"
     },
+    "./rate-limit": {
+      "types": "./src/rate-limit.d.ts",
+      "default": "./src/rate-limit.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

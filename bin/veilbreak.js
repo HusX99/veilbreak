@@ -11,6 +11,9 @@ const {
   normalizeMode,
   resolvePreset,
   buildBrowserGateScript,
+  VALID_HARDNESS_LEVELS,
+  normalizeHardnessLevel,
+  parseScheduleMs,
 } = require("../src/index.js");
 
 const pkgVersion = (() => {
@@ -43,6 +46,9 @@ Commands:
   node bin/veilbreak.js protect --target <url> [--port 8080] [--host 127.0.0.1]
                         [--mode strict|paranoid|balanced|monitor|observe|off] [--paths /api]
                         [--trust-proxy 127.0.0.1,10.0.0.0/8] [--pow-bits 12] [--allow-devtools]
+                        [--trial-rate-limit] [--hardness relaxed|standard|strict|hardened|fortress]
+                        [--max-trials 12] [--lockout-ms 60000] [--ban-schedule 15m,2h,24h,7d]
+                        [--ban-file <path>] [--ip-hard-threshold <n>] [--subnet-threshold <n>] [--tarpit-ms <ms>] [--stealth]
                         [--no-playground] [--no-debug-headers] [--no-inject] [--no-anti-cdp]
   node bin/veilbreak.js gate [--mode strict|paranoid|balanced|monitor|observe|off] [--paths /api]
                         [--base-path /__veilbreak] [--allow-devtools] [--no-anti-cdp] [--sri] [--out <file>]
@@ -128,6 +134,18 @@ function parseNonNegIntFlag(flag, raw, maxVal = 22) {
   return n;
 }
 
+function parsePositiveIntFlag(flag, raw, minVal = 1) {
+  const s = String(raw ?? "").trim();
+  if (!/^\d+$/.test(s)) {
+    throw new Error(`Invalid ${flag} value '${raw}': expected an integer >= ${minVal}`);
+  }
+  const n = Number(s);
+  if (!Number.isSafeInteger(n) || n < minVal) {
+    throw new Error(`Invalid ${flag} value '${raw}': expected an integer >= ${minVal}`);
+  }
+  return n;
+}
+
 function parseFlags(args, { allowPositional = false, allowedFlags = null } = {}) {
   const opts = { positionals: [] };
   const valueFlags = new Set([
@@ -140,6 +158,14 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
     "--pow-bits",
     "--out",
     "--base-path",
+    "--max-trials",
+    "--lockout-ms",
+    "--hardness",
+    "--ban-file",
+    "--ban-schedule",
+    "--ip-hard-threshold",
+    "--subnet-threshold",
+    "--tarpit-ms",
   ]);
   const boolFlags = new Set([
     "--dry-run",
@@ -150,6 +176,8 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
     "--no-debug-headers",
     "--no-inject",
     "--no-anti-cdp",
+    "--trial-rate-limit",
+    "--stealth",
   ]);
   let endOfFlags = false;
 
@@ -191,6 +219,8 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
       else if (a === "--no-debug-headers") opts.exposeDebugHeaders = false;
       else if (a === "--no-inject") opts.injectGate = false;
       else if (a === "--no-anti-cdp") opts.antiCdp = false;
+      else if (a === "--trial-rate-limit") opts.trialRateLimit = true;
+      else if (a === "--stealth") opts.stealthMode = true;
       continue;
     }
 
@@ -226,6 +256,29 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
         opts.out = val.trim();
       } else if (a === "--base-path") {
         opts.basePath = parseBasePathStrict(val);
+      } else if (a === "--max-trials") {
+        opts.maxTrialsPerWindow = parsePositiveIntFlag("--max-trials", val, 1);
+      } else if (a === "--lockout-ms") {
+        opts.baseLockoutMs = parsePositiveIntFlag("--lockout-ms", val, 1000);
+      } else if (a === "--hardness") {
+        const lvl = String(val || "").trim().toLowerCase();
+        if (!VALID_HARDNESS_LEVELS.includes(lvl)) {
+          throw new Error(`Invalid --hardness value '${val}': expected one of ${VALID_HARDNESS_LEVELS.join("|")}`);
+        }
+        opts.hardness = normalizeHardnessLevel(lvl);
+      } else if (a === "--ban-file") {
+        if (!val.trim()) throw new Error("Flag '--ban-file' cannot be empty");
+        opts.banStorePath = val.trim();
+      } else if (a === "--ban-schedule") {
+        const parsed = parseScheduleMs(val);
+        if (!parsed) throw new Error(`Invalid --ban-schedule '${val}': expected comma-separated durations like 15m,2h,24h,7d`);
+        opts.lockoutScheduleMs = parsed;
+      } else if (a === "--ip-hard-threshold") {
+        opts.ipHardThreshold = parsePositiveIntFlag("--ip-hard-threshold", val, 1);
+      } else if (a === "--subnet-threshold") {
+        opts.subnetHardThreshold = parseNonNegIntFlag("--subnet-threshold", val, 1000);
+      } else if (a === "--tarpit-ms") {
+        opts.tarpitMs = parseNonNegIntFlag("--tarpit-ms", val, 10000);
       }
       continue;
     }
@@ -395,6 +448,16 @@ const PROTECT_FLAGS = new Set([
   "--trust-proxy",
   "--pow-bits",
   "--allow-devtools",
+  "--trial-rate-limit",
+  "--hardness",
+  "--max-trials",
+  "--lockout-ms",
+  "--ban-file",
+  "--ban-schedule",
+  "--ip-hard-threshold",
+  "--subnet-threshold",
+  "--tarpit-ms",
+  "--stealth",
   "--no-playground",
   "--no-debug-headers",
   "--no-inject",
@@ -533,6 +596,27 @@ async function main() {
       });
       return;
     }
+    const trialRateLimitOpt =
+      flags.trialRateLimit ||
+      flags.hardness !== undefined ||
+      flags.maxTrialsPerWindow !== undefined ||
+      flags.baseLockoutMs !== undefined ||
+      flags.lockoutScheduleMs !== undefined ||
+      flags.banStorePath !== undefined ||
+      flags.ipHardThreshold !== undefined ||
+      flags.subnetHardThreshold !== undefined ||
+      flags.tarpitMs !== undefined
+        ? {
+            ...(flags.hardness !== undefined ? { hardness: flags.hardness } : {}),
+            ...(flags.maxTrialsPerWindow !== undefined ? { maxTrialsPerWindow: flags.maxTrialsPerWindow } : {}),
+            ...(flags.baseLockoutMs !== undefined ? { baseLockoutMs: flags.baseLockoutMs } : {}),
+            ...(flags.lockoutScheduleMs !== undefined ? { lockoutScheduleMs: flags.lockoutScheduleMs } : {}),
+            ...(flags.banStorePath !== undefined ? { banStorePath: flags.banStorePath } : {}),
+            ...(flags.ipHardThreshold !== undefined ? { ipHardThreshold: flags.ipHardThreshold } : {}),
+            ...(flags.subnetHardThreshold !== undefined ? { subnetHardThreshold: flags.subnetHardThreshold } : {}),
+            ...(flags.tarpitMs !== undefined ? { tarpitMs: flags.tarpitMs } : {}),
+          }
+        : undefined;
     const shield = createVeilBreakServer({
       ...plan.options,
       basePath: flags.basePath,
@@ -542,6 +626,8 @@ async function main() {
       injectGate: flags.injectGate,
       antiCdp: flags.antiCdp,
       allowDevTools: flags.allowDevTools,
+      stealthMode: flags.stealthMode,
+      trialRateLimit: trialRateLimitOpt,
       onDetect: (ev) =>
         console.error(
           `[veilbreak] ${ev.blocked ? "BLOCKED" : "FLAGGED"} ${ev.method} ${ev.path} score=${ev.score}/${ev.threshold} reasons=${ev.reasons.join(",")}`
@@ -578,6 +664,27 @@ async function main() {
       console.error("Missing --target <url> (example: node bin/veilbreak.js protect --target http://127.0.0.1:3000 --port 8080)");
       process.exit(1);
     }
+    const trialRateLimitOpt =
+      f.trialRateLimit ||
+      f.hardness !== undefined ||
+      f.maxTrialsPerWindow !== undefined ||
+      f.baseLockoutMs !== undefined ||
+      f.lockoutScheduleMs !== undefined ||
+      f.banStorePath !== undefined ||
+      f.ipHardThreshold !== undefined ||
+      f.subnetHardThreshold !== undefined ||
+      f.tarpitMs !== undefined
+        ? {
+            ...(f.hardness !== undefined ? { hardness: f.hardness } : {}),
+            ...(f.maxTrialsPerWindow !== undefined ? { maxTrialsPerWindow: f.maxTrialsPerWindow } : {}),
+            ...(f.baseLockoutMs !== undefined ? { baseLockoutMs: f.baseLockoutMs } : {}),
+            ...(f.lockoutScheduleMs !== undefined ? { lockoutScheduleMs: f.lockoutScheduleMs } : {}),
+            ...(f.banStorePath !== undefined ? { banStorePath: f.banStorePath } : {}),
+            ...(f.ipHardThreshold !== undefined ? { ipHardThreshold: f.ipHardThreshold } : {}),
+            ...(f.subnetHardThreshold !== undefined ? { subnetHardThreshold: f.subnetHardThreshold } : {}),
+            ...(f.tarpitMs !== undefined ? { tarpitMs: f.tarpitMs } : {}),
+          }
+        : undefined;
     const shield = createVeilBreakServer({
       target: f.target,
       mode: f.mode || "strict",
@@ -590,6 +697,8 @@ async function main() {
       injectGate: f.injectGate,
       antiCdp: f.antiCdp,
       allowDevTools: f.allowDevTools,
+      stealthMode: f.stealthMode,
+      trialRateLimit: trialRateLimitOpt,
       onDetect: (ev) => {
         console.error(
           `[veilbreak] ${ev.blocked ? "BLOCKED" : "FLAGGED"} ${ev.method} ${ev.path} score=${ev.score}/${ev.threshold} reasons=${ev.reasons.join(",")}`
