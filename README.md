@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/veilbreak-hero-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="assets/veilbreak-hero-light.svg" />
-  <img src="assets/veilbreak-hero-light.svg" alt="VeilBreak" width="360" />
+  <img src="assets/veilbreak-hero-light.svg" alt="VeilBreak" width="260" />
 </picture>
 
 <h1>VeilBreak</h1>

@@ -20,7 +20,7 @@ const path = require("node:path");
 const { spawn, spawnSync, execFileSync } = require("node:child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
-const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")).version || "2.3.3";
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")).version || "2.3.4";
 const PORT = Number(process.env.VB_BENCH_PORT || "18995");
 const MODE = process.env.VB_BENCH_MODE || "strict";
 const BASE = `http://127.0.0.1:${PORT}/`;
