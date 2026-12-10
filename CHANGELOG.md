@@ -1,7 +1,17 @@
 # Changelog
 
 All notable changes to **VeilBreak** are documented in this file.
-This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **MIT License**.
+This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
+
+## [2.3.1] - 2026-12-10
+
+### Security
+- Hardened Web Worker User-Agent coherence checks, HTML comment scanning, and multi-trial rate-limiter bounds.
+- Added deterministic invariant and fuzz tests (`test/fuzz-invariants.test.js`).
+
+### Changed
+- Switched repository, manifests, and packaging metadata to **Apache License 2.0**.
+- Simplified `README.md` and technical documentation across `docs/`.
 
 ## [2.3.0] - 2026-12-09
 
