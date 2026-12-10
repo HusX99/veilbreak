@@ -13,7 +13,7 @@ priority: "optional"
 maintainer: "Houssem eddine Benazzi <husx99@users.noreply.github.com>"
 vendor: "HusX99"
 homepage: "https://github.com/HusX99/veilbreak"
-license: "MIT"
+license: "Apache-2.0"
 description: |
   Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate.
   Includes the standalone VeilBreak CLI (/usr/bin/veilbreak), strict and balanced browser

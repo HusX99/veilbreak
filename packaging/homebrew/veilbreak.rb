@@ -1,28 +1,28 @@
 # Homebrew Tap formula template for HusX99/homebrew-tap (macOS & Linux)
-# Deterministic asset checksums match https://github.com/HusX99/veilbreak/releases/download/v2.2.0/SHA256SUMS.txt
+# Deterministic asset checksums match https://github.com/HusX99/veilbreak/releases/download/v2.3.0/SHA256SUMS.txt
 class Veilbreak < Formula
   desc "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate"
   homepage "https://github.com/HusX99/veilbreak"
-  url "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/veilbreak-cli.cjs"
-  version "2.2.0"
-  sha256 "bf79e672bed00b09d56aa629e8308bdcb90b951602b01165b3d0a51cdf34ed09"
-  license "MIT"
+  url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-cli.cjs"
+  version "2.3.0"
+  sha256 "5506416d847df9f54bd90c6096fbcfe14adfa1019583d8e13b5c377b5bda2a11"
+  license "Apache-2.0"
 
   depends_on "node"
 
   resource "gate_strict" do
-    url "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/veilbreak-gate.js"
-    sha256 "70eb60d68a9a817e379292d240133a4abd2f06381f192391caef312742bd51bf"
+    url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-gate.js"
+    sha256 "a0a5f41691dcfef2d449713779dc8371f033b31ffa2908ed443d1acbe24ea507"
   end
 
   resource "gate_balanced" do
-    url "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/veilbreak-gate.balanced.js"
-    sha256 "28936b16a383bc1b19d33b23f48d4ce9f2a79fb1ee3641bf907ea621bed32750"
+    url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-gate.balanced.js"
+    sha256 "6e60be90fba9c058d1424d8b581a3a3e4d8d3aca77712fae7cf24f22c6ab4fe2"
   end
 
   resource "sri" do
-    url "https://github.com/HusX99/veilbreak/releases/download/v2.2.0/SRI.txt"
-    sha256 "adaea2dc399763f6fe1852b47c1509369bf0ea97cd80f4a3f244f85bf2dd2ed1"
+    url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/SRI.txt"
+    sha256 "973002fd2d8a706eab872ae0f05d72c3faf97c13910fcb5e1f4bf1e79193bd49"
   end
 
   def install

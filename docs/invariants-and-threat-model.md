@@ -1,83 +1,139 @@
-# VeilBreak — 15 Invariants, Active CDP, Click Kinematics & Threat Model
+# Browser Checks, Scoring & Threat Model
 
-[← Back to README](../README.md) · [Beginner's Guide](./getting-started-beginners.md)
+[Back to README](../README.md) | [Beginner's Guide](./getting-started-beginners.md) | [Packaging Guide](./PACKAGING.md)
 
-VeilBreak checks **15 cross-engine graphics, audio, cross-realm, prototype, geometry, active-CDP, headless-software-WebGL, and engine-coherence invariants** (Stage 1) plus a **biomechanical interaction kinematics layer** (Stage 2), bound either to IP+UA+PoW+method/path-bound single-use server tickets (`VB_ATTEST_V2`) or directly into ProxySnare's ECDSA-authenticated ECDH handshake (`VB_HS_V3`).
+VeilBreak runs **15 browser consistency checks** (Stage 1) plus **click behavior checks** (Stage 2), tied to short-lived single-use server tickets (`VB_ATTEST_V2`), or bound directly into ProxySnare's handshake (`VB_HS_V3`, or keyed `VB_HS_V4` in stealth mode).
 
----
+## 1. Mode presets and HTTP status codes
 
-## Stage 1: The 15 Passive & Active-CDP Invariants
+| Preset | Score to block | PoW bits | IP bind | Open DevTools weight | Auto-block DOM | Best for |
+| :--- | :-: | :-: | :-: | :-: | :-: | :--- |
+| `off` | Disabled | 0 | Off | 0 | Off | Local dev and automated tests |
+| `monitor` (`observe`) | Logs only | 0 | Off | +1 | Off | First rollout and audit logging |
+| `balanced` | `>= 4` | 10 | Off (mobile safe) | +1 (`allowDevTools: true` default) | Off | Public consumer sites (mobile, Brave, DevTools safe) |
+| `strict` *(default)* | `>= 2` | 12 | On (auto-retries roam) | +4 (+1 with `allowDevTools: true`) | On (`>= 4`) | Protected APIs and anti-scraping |
+| `paranoid` | `>= 2` | 14 | On | +6 (blocks immediately unless `allowDevTools: true`) | On (`>= 4`) | Maximum Chrome DevTools Protocol (CDP) hardening |
 
-| # | Code | Weight | Exact Check | Primary Targets |
+Operational HTTP status codes:
+
+- `403`: Blocked browser, invalid or replayed ticket, or failed PoW.
+- `429`: Per-IP `/__veilbreak/ticket` rate limit exceeded.
+- `503`: Ticket store reached capacity (fails closed).
+
+## 2. Ban strictness presets (`--hardness`)
+
+Control repeat-offender IP and subnet bans independently of mode using `--hardness <level>` or `createTrialRateLimiter({ hardness, persistPath })`:
+
+| Hardness | Repeat IP ban schedule | Strikes before ban | `/24` & `/48` subnet ban | Hammering extension | Response delay (tarpit) |
+| :--- | :--- | :-: | :-: | :-: | :-: |
+| `relaxed` | 30s -> 2m -> 10m | 3 | Off | Off | 0 ms |
+| `standard` | 2m -> 15m -> 1h -> 6h | 2 | Off | Off | 0 ms |
+| `strict` | 10m -> 1h -> 6h -> 24h | 1 | 4 offenders | +60s | 0 ms |
+| `hardened` | 15m -> 2h -> 24h -> 7d | 1 | 3 offenders | +120s | 0 ms |
+| `fortress` | 1h -> 24h -> 7d -> 30d | 1 | 2 offenders | +300s | 650 ms |
+
+CLI override flags: `--hardness`, `--ban-file <path>`, `--ban-schedule 15m,2h,24h,7d`, `--ip-hard-threshold <n>`, `--subnet-threshold <n>`, `--tarpit-ms <ms>`.
+
+In Node.js/Express middleware, pass `hardness: "hardened"` and `trialRateLimit: { persistPath: "/var/lib/veilbreak/bans.json" }` (saves bans atomically with `0600` permissions).
+
+## 3. Stage 1: The 15 passive and active-CDP checks
+
+| # | Code | Weight | What it checks | Main targets |
 | :-: | :--- | :-: | :--- | :--- |
-| 1 | `WEBDRIVER_FLAG` | `+4` | `navigator.webdriver` or untouched `iframe.contentWindow.navigator.webdriver` is `true` | Playwright, Selenium, Puppeteer |
-| 2 | `AUTOMATION_GLOBAL_ARTIFACT` | `+4` | `window`/`document` owns `$cdc_*`, `cdc_*`, `__playwright*`, `__pw_manual`, `__pwInitScripts`, `__puppeteer*`, `__webdriver*`, `domAutomation*` | SeleniumBase UC, Chromedriver, Playwright |
-| 3 | `CDP_RUNTIME_ENABLE` | `+1` (`balanced`/`allowDevTools`) / `+4` (`strict`) / `+6` (`paranoid`) | Native-verified `console.debug(err)` invokes custom `Error.stack` getter side-channel *(uses lightweight closed-ShadowRoot iframe fallback if Sentry/Datadog wraps `console.debug`; re-evaluated live after load)* | Active CDP `Runtime.enable` scrapers |
-| 4 | `WEBDRIVER_GETTER_SPOOFED` | `+4` | Own-property `navigator.webdriver` override or non-native `Navigator.prototype.webdriver` getter (verified on both main realm and closed-ShadowRoot fresh iframe) | `playwright-stealth`, custom JS spoofers |
-| 5 | `NATIVE_FUNCTION_TAMPERED` | `+4` | Closed-ShadowRoot fresh `iframe.contentWindow.Function.prototype.toString` mismatches main-thread `toString`, throws on Proxy trap, or lacks `[native code]` on core APIs (`toDataURL`, `getImageData`, `getParameter` WebGL1/2, `platform`, `userAgent`, `permissions.query`, `RegExp.prototype[Symbol.replace]`, `OfflineAudioContext.prototype.startRendering`) | `playwright-stealth`, JS stealth wrappers |
-| 6 | `WORKER_REALM_CONTRADICTION` | `+4` | `Web Worker` (`self.navigator`) reports a different `platform`, `hardwareConcurrency`, `userAgent`, cross-OS GPU family, or `webdriver` state than the main thread *(Brave & dual-GPU laptop safe)* | `puppeteer-extra-plugin-stealth` |
-| 7 | `CANVAS2D_SYNTHETIC_NOISE` / `NON_DETERMINISTIC` | `+2` / `+4` | Flat `#808080` Canvas2D or `OffscreenCanvas` produces `> 1` unique RGB color (`+2`; clean Brave Shields, Firefox Private/ETP FPP, LibreWolf RFP & Safari 17+/iOS 17+ Private Browsing ATP deterministic farbling exempted), or two identical renders differ (`+4`) | CloakBrowser, Camoufox, noise forks |
-| 8 | `WEBGL_CLEAR_SYNTHETIC_NOISE` | `+2` | Dither-disabled `gl.clearColor(128/255, ...)` + `gl.readPixels()` yields `> 1` unique color *(clean Brave, Firefox FPP/RFP & Safari 17+ Private Browsing ATP exempted)* | CloakBrowser, WebGL-noise forks |
-| 9 | `WEBGL_HARDWARE_COHERENCE_LIE` | `+2` | Discrete/D3D11 GPU string with impossibly low extension count (`<= 12` WebGL2 / `<= 19` WebGL1), GTX 6/7/9xx claiming `MAX_TEXTURE_SIZE >= 32768`, macOS renderer on claimed Windows, D3D11 on claimed Linux or macOS, or Chromium D3D11 RTX missing `KHR_parallel_shader_compile` (`< 30` exts) | Camoufox, CloakBrowser, `puppeteer-stealth` |
-| 10 | `SILENT_AUDIO_SYNTHETIC_NOISE` | `+2` | All-zero `OfflineAudioContext` buffer renders non-zero samples (`|x| > 1e-12`, 1.5s timeout-guarded) | CloakBrowser, audio-noise forks |
-| 11 | `DOMRECT_SUBPIXEL_POISONING` | `+2` | CSP-safe CSSOM fixed `10×20` `100×50` box at integer DPR (skipped when `visualViewport.scale !== 1` or root CSS zoom/transform is active; same-`left` sibling comparison on Safari) drifts within `(1e-3, 1.5) px` | CloakBrowser, DOMRect-poisoning forks |
-| 12 | `OS_CORE_FONT_LIE` | `+2` | Claims desktop Windows or macOS (non-touch) with `0` OS core fonts while `sans-serif !== monospace` *(skips Firefox custom-font accessibility overrides & RFP)* | CloakBrowser, `puppeteer-stealth`, cross-OS spoofers |
-| 13 | `VIEWPORT_GEOMETRY_IMPOSSIBILITY` | `+2` | Integer-DPR non-fullscreen desktop (Wayland, compact browsers, notch, F11, PWA & tiling-WM safe) with zero chrome on default automation viewport (`1280×720` / `800×600` at `(0,0)`) or corroborated automation | Patchright, Rebrowser, Playwright, SeleniumBase UC |
-| 14 | `ENGINE_COHERENCE_LIE` | `+2` | Genuine `Notification.permission` contradiction (`default`/`denied` while `permissions.query` reports `granted`, 900ms timeout-guarded) | Broken permission-spoofing scripts |
-| 15 | `HEADLESS_SOFTWARE_WEBGL` | `+3` | Software WebGL renderer (`SwiftShader`, `llvmpipe`, `Mesa OffScreen`) corroborated by active CDP (when `!allowDevTools`), `webdriver`, automation globals, missing `window.chrome`, or viewport anomaly | Firecrawl, Browserless, Docker headless Chromium |
+| 1 | `WEBDRIVER_FLAG` | +4 | `navigator.webdriver` is `true` in main window or fresh iframe | Playwright, Selenium, Puppeteer |
+| 2 | `AUTOMATION_GLOBAL_ARTIFACT` | +4 | Known automation globals (`$cdc_*`, `__playwright*`, `__puppeteer*`, `domAutomation*`) | SeleniumBase UC, Chromedriver, Playwright |
+| 3 | `CDP_RUNTIME_ENABLE` | +1 / +4 / +6 | Active Chrome DevTools Protocol (`Runtime.enable`) via native `console.debug` check (Sentry/Datadog safe) | Active CDP scrapers |
+| 4 | `WEBDRIVER_GETTER_SPOOFED` | +4 | Tampered `navigator.webdriver` property or non-native getter | `playwright-stealth`, JS spoofers |
+| 5 | `NATIVE_FUNCTION_TAMPERED` | +4 | Core browser functions fail native-code check against an isolated iframe | `playwright-stealth`, JS wrappers |
+| 6 | `WORKER_REALM_CONTRADICTION` | +4 | Web Worker reports different OS, CPU count, UA, GPU family, or `webdriver` than main tab | `puppeteer-extra-plugin-stealth` |
+| 7 | `CANVAS2D_SYNTHETIC_NOISE` / `NON_DETERMINISTIC` | +2 / +4 | Solid `#808080` Canvas fill adds synthetic noise or changes between renders (Firefox privacy protections, Safari tracking protection, and Brave Shields exempted) | CloakBrowser, Camoufox, noise forks |
+| 8 | `WEBGL_CLEAR_SYNTHETIC_NOISE` | +2 | Solid WebGL clear readback adds synthetic noise (clean privacy browsers exempted) | CloakBrowser, WebGL-noise forks |
+| 9 | `WEBGL_HARDWARE_COHERENCE_LIE` | +2 | Impossible GPU/OS/extension combinations (for example D3D11 on claimed Linux or fake RTX missing extensions) | Camoufox, CloakBrowser, stealth plugins |
+| 10 | `SILENT_AUDIO_SYNTHETIC_NOISE` | +2 | Silent `OfflineAudioContext` outputs non-zero audio samples | CloakBrowser, audio-noise forks |
+| 11 | `DOMRECT_SUBPIXEL_POISONING` | +2 | Fixed integer box shifts by fractional pixels at whole-number display scaling (`devicePixelRatio`); zoom and Safari safe | CloakBrowser, DOMRect spoofers |
+| 12 | `OS_CORE_FONT_LIE` | +2 | Claims desktop Windows or macOS with zero core system fonts (Firefox custom-font & privacy mode safe) | CloakBrowser, cross-OS spoofers |
+| 13 | `VIEWPORT_GEOMETRY_IMPOSSIBILITY` | +2 | Default automation viewport (`1280x720` / `800x600`) with zero window borders or toolbars (Wayland, PWA, F11 safe) | Patchright, Rebrowser, Playwright |
+| 14 | `ENGINE_COHERENCE_LIE` | +2 | `Notification.permission` contradicts `permissions.query` | Broken permission spoofers |
+| 15 | `HEADLESS_SOFTWARE_WEBGL` | +3 | Software WebGL (`SwiftShader`/`llvmpipe`) combined with automation or CDP signals | Firecrawl, Browserless, Docker headless |
 
----
+## 4. Stage 2: Click behavior checks
 
-## Stage 2: Biomechanical Interaction Kinematics
+When a user clicks a control before calling a protected API, VeilBreak checks basic click physics (reset per click):
 
-When a user interacts with a visible control before calling a protected API, VeilBreak evaluates pointer kinematics (tracked per element via `WeakMap` and reset per click):
+- `UNTRUSTED_SYNTHETIC_CLICK` (`+6`): `event.isTrusted === false` (catches synthetic DOM clicks, Nodriver, SeleniumBase UC).
+- `TELEPORT_CLICK_PHYSICS` (`+4`): Instant mouse click (`pointerMoves <= 3`, `dwellMs < 12 ms`, exact center hit `< 0.75 px`).
+- `ZERO_TRAJECTORY_INSTANT_CLICK` (`+4`): `pointerMoves === 0` with `0 < dwellMs < 8 ms`.
+- **Passive vs. explicit click evaluation:** For passive page-level click tracking (`evInt`), `balanced` disables teleport and zero-trajectory penalties, and `strict` requires at least two consecutive teleport clicks before scoring. Calling `evaluateClick()` directly scores each matching click individually.
+- **Always exempted (`0` penalty):** Keyboard activation (`Enter`/`Space`), screen readers (VoiceOver/NVDA/JAWS), trackpad taps, and touch/pen input.
 
-- **`UNTRUSTED_SYNTHETIC_CLICK` (`+6`)**: `event.isTrusted === false` (catches Nodriver `.click()`, SeleniumBase UC `.uc_click()`, and synthetic DOM dispatch).
-- **`TELEPORT_CLICK_PHYSICS` (`+4`)**: `event.isTrusted === true && event.detail >= 1` (non-touch/non-pen) with `pointerMoves <= 3`, `pointerdown`→`click` `dwellMs < 12 ms`, and exact geometric center hit (`< 0.75 px`).
-- **`ZERO_TRAJECTORY_INSTANT_CLICK` (`+4`)**: `event.isTrusted === true && event.detail >= 1` (non-touch/non-pen) with `pointerMoves === 0` and `0 < dwellMs < 8 ms` (excludes `dwellMs === 0` coarsened privacy timers).
-- **Accessibility & Mobile Exemptions (`0` penalty)**: Trusted keyboard activation (`Enter`/`Space` → `isTrusted === true && detail === 0`), trackpad taps, and `touch`/`pen` pointer events are explicitly exempted.
+## 5. One-time tickets and server-side checks (`src/probes.js`)
 
----
+1. `GET /__veilbreak/ticket` rejects CLI/scraper UAs, cross-site requests, and rate-limit bursts (`429`), returning a single-use ticket bound to IP and User-Agent plus a fast Proof-of-Work challenge (~1 to 2 ms).
+2. `gate.js` binds the probe score, flags, platform, PoW nonce, HTTP method, and request path into `VB_ATTEST_V2` (`X-VB-Ticket`, `X-VB-Nonce`, `X-VB-Attest`) on `fetch()` and async `XMLHttpRequest`.
+3. In unified mode with [ProxySnare](https://github.com/HusX99/proxysnare), VeilBreak supplies `VB_HS_V3` (or keyed `VB_HS_V4` in stealth mode) directly inside ProxySnare's handshake so no extra `/ticket` round trip is needed.
 
-## Hardened One-Time Ticket Envelope (`VB_ATTEST_V2` + `VB_POW_V2`)
+### Server-side enforcement signals
 
-1. **Ticket Minting (`GET /__veilbreak/ticket`):**
-   - Rejects CLI/proxy/automation UAs, `Sec-Fetch-Site: cross-site`, cross-origin `Origin`, missing `Sec-Fetch-*` / `Accept-Language` on modern browser UAs, `Connection: close` (skipped behind trusted reverse proxies), and per-IP rate limits (`429`).
-   - Returns `{ ok: true, ticket, challenge, difficulty, mode }` (`503` fail-closed at capacity). Each ticket is bound to `(ip, sha256(User-Agent))` and deleted atomically on first use.
-2. **Proof-of-Work & Request Binding:**
-   - `gate.js` solves `leading_zero_bits(SHA-256("VB_POW_V2|" + ticket + "|" + challenge + "|" + powNonce)) >= difficulty` (`12` bits strict / `10` bits balanced, ~1–2 ms) and computes:
-   ```text
-   SHA-256("VB_ATTEST_V2|" + ticket + "|" + nonce + "|" + score + "|" + flags + "|" + platform + "|" + challenge + "|" + powNonce + "|" + METHOD + "|" + path)
-   ```
-   - Transmitted via `X-VB-Ticket`, `X-VB-Nonce`, and `X-VB-Attest` on both `window.fetch()` (with automatic 1x re-attestation on same-origin `GET`/`HEAD` `302` redirects) and async `XMLHttpRequest`.
-   - **Protected XHR transport, cross-origin CORS download handoff & upload-progress scope:** Attested async `XMLHttpRequest` and `fetch()` requests to `protectedPaths` keep `mode: "same-origin"` so cross-origin redirects cannot leak `X-VB-*` attestation headers (`CWE-200`). For eligible `GET`/`HEAD` requests (where the caller permits cross-origin redirects, i.e., not `mode: "same-origin"`, `redirect: "manual"`, or `redirect: "error"`), `gate.js` sends `X-VB-Handoff: 1`. `createVeilBreakMiddleware` and `createVeilBreakServer` automatically translate cross-origin `301`/`302`/`303`/`307`/`308` redirects into `HTTP 200` with `X-VB-Handoff-URL: <resolved URL>`, `Cache-Control: no-store`, `Vary: X-VB-Handoff`, and `Content-Length: 0`, allowing `gate.js` to complete the CORS download credential-free (`credentials: "omit"`, allowlisted safe headers only, zero `X-VB-*`; note that `fetch(..., { mode: "no-cors" })` produces an opaque response on the cross-origin hop, so callers must use CORS mode such as the default `mode: "cors"` to read CDN-handoff downloaded content). Standalone/custom backends that currently emit `302` redirects to CORS download origins can migrate by checking `X-VB-Handoff: 1` and returning `200` + `X-VB-Handoff-URL` (with `Cache-Control: no-store` and `Vary: X-VB-Handoff`), or by exempting the redirect route. Because Fetch does not expose incremental request-body upload streaming progress, protected XHR upload events (`upload.progress`, `upload.load`, and `upload.loadend`) complete when response headers arrive rather than during body transmission (and fail in spec order if the request errors or times out beforehand); callers should avoid redirecting protected upload routes cross-origin.
-   - **Trusted Types compatibility for protected XHR documents:** All attested protected async XHR network requests remain on `fetch(..., { mode: "same-origin" })` so `X-VB-*` attestation headers are never forwarded across cross-origin redirects (`CWE-201`) and `xhr.upload` completion remains uniformly `response-coupled`. Bodyless `204`/`205`/`304`/`HEAD` responses skip parsing and complete with `load` + `loadend` (`response`/`responseXML` both `null`), and standard XML without internal DTD subsets uses an internal sink-free DOM-node parser. When CSP enforces `require-trusted-types-for 'script'` without a `defaultPolicy` and a body-bearing `text/html` or internal `<!DOCTYPE ... [...]>` XML response fails `DOMParser.parseFromString()`, `gate.js` parses the already-fetched in-memory bytes locally through a revoked, credential-free `blob:` `XMLHttpRequest` (zero network traffic, zero `X-VB-*` headers, preserving `responseURL`, document-level `baseURI`, and `overrideMimeType`; descendant XML child nodes retain the local parser's internal document URL, so callers should resolve relative XML links against `xhr.responseXML.baseURI` or `xhr.responseURL`). If CSP `connect-src`/`default-src` blocks `blob:` URLs, `responseType = "document"` fails closed with `error` + `loadend` and a console diagnostic (rather than silently returning `null` or resending the request). Callers under strict Trusted Types without a vetting `defaultPolicy` should allow `blob:` in `connect-src`, configure a vetting `defaultPolicy`, or exempt the route from `protectedPaths` / nonempty `protectedRules` (noting that nonempty `protectedRules` takes precedence over `protectedPaths`).
-
-### Server-Side Enforcement Signals (`src/probes.js`)
-
-| Signal Code | Weight | Trigger Condition |
+| Signal code | Weight | What triggered it |
 | :--- | :-: | :--- |
-| `CL_TE_SMUGGLING` | `+10` | Both `Content-Length` and `Transfer-Encoding` headers present |
-| `METHOD_OVERRIDE_DENIED` | `+6` | Conflicting or multiple HTTP method-override headers (`X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`) |
-| `AI_CRAWLER_OR_SCRAPER_DENIED` | `+6` | Firecrawl, Apify, Browserless, Stagehand, GPTBot, ClaudeBot, or `x-firecrawl-*` / `x-browserless-*` scraper header detected |
-| `AUTOMATION_UA_DENIED` | `+6` | Missing UA or CLI/proxy/automation UA (`curl`, `python-requests`, `HeadlessChrome`, `Burp`, `Caido`, `Playwright`, etc.) |
-| `PROXY_HEADER_LEAK` | `+6` | Explicit intercepting proxy artifact header (`Proxy-Connection`, `X-Burp-*`, `X-Caido-*`, `X-Mitmproxy`) |
-| `CROSS_SITE_REQUEST_DENIED` | `+6` | `Sec-Fetch-Site: cross-site` on protected route |
-| `FETCH_METADATA_MISSING` | `+4` | Modern browser UA missing `Sec-Fetch-Site`/`Sec-Fetch-Mode` when `requireFetchMetadata` is enabled (default `true` in `strict`/`paranoid`) |
-| `TICKET_REPLAYED_OR_INVALID` | `+6` | Ticket missing, unknown, expired, or already consumed |
-| `TICKET_BINDING_MISMATCH` | `+6` | Client IP or `User-Agent` changed between `/ticket` and protected API call |
-| `POW_INVALID` | `+6` | `VB_POW_V2` nonce missing or fails required leading-zero difficulty |
-| `REQUEST_BINDING_MISMATCH` | `+6` | Attested HTTP method or normalized pathname does not match the actual request |
-| `ATTEST_REQUIRED` / `ATTEST_INVALID` / `ATTEST_DIGEST_MISMATCH` | `+6` | Missing, malformed, oversized (`p > 48`), delimiter-injected (`\|`), inconsistent flag/score, or mismatched `VB_ATTEST_V2` SHA-256 digest |
-| `OS_HEADER_CONTRADICTION` / `OS_PLATFORM_CONTRADICTION` | `+4` | Mismatch across `User-Agent`, `Sec-CH-UA-Platform`, and `navigator.platform` (including empty `navigator.platform` on desktop `User-Agent` in `strict`/`paranoid`) |
-| `SEC_CH_UA_GREASE_LIE` | `+2` | Chrome 115+ claiming legacy `" Not A;Brand";v="99"` GREASE token |
+| `CL_TE_SMUGGLING` | `+10` | Request sent both `Content-Length` and `Transfer-Encoding` |
+| `METHOD_OVERRIDE_DENIED` | `+6` | Conflicting or multiple HTTP method-override headers |
+| `AI_CRAWLER_OR_SCRAPER_DENIED` | `+6` | Known AI crawler/scraper UA or header (Firecrawl, Apify, Browserless, GPTBot, ClaudeBot) |
+| `AUTOMATION_UA_DENIED` | `+6` | Missing UA or CLI/proxy/automation UA (`curl`, `HeadlessChrome`, Burp, Caido, Playwright) |
+| `PROXY_HEADER_LEAK` | `+6` | Explicit intercepting proxy header (`Proxy-Connection`, `X-Burp-*`, `X-Caido-*`, `X-Mitmproxy`) |
+| `CROSS_SITE_REQUEST_DENIED` | `+6` | `Sec-Fetch-Site: cross-site` sent to a protected route |
+| `TICKET_REPLAYED_OR_INVALID` | `+6` | Missing, unknown, expired, or already-used ticket |
+| `TICKET_BINDING_MISMATCH` | `+6` | Client IP or User-Agent changed between `/ticket` and the API call |
+| `POW_INVALID` | `+6` | Proof-of-Work nonce missing or failed difficulty check |
+| `REQUEST_BINDING_MISMATCH` | `+6` | Attested HTTP method or path does not match the actual request |
+| `ATTEST_REQUIRED` / `INVALID` / `DIGEST_MISMATCH` | `+6` | Missing, malformed, or tampered `VB_ATTEST_V2` digest |
+| `FETCH_METADATA_MISSING` | `+4` | Modern browser UA missing `Sec-Fetch-Site` or `Sec-Fetch-Mode` |
+| `OS_HEADER_CONTRADICTION` / `OS_PLATFORM_CONTRADICTION` | `+4` | User-Agent OS disagrees with `Sec-CH-UA-Platform` or `navigator.platform` |
+| `SEC_CH_UA_GREASE_LIE` | `+2` | Chrome 115+ sent an outdated GREASE brand header |
 
-Path matching (`isProtectedPath`) expands lenient percent-decoding (`/%61pi`, `%ff`), dot-segments (`/api/%2e%2e/secret`), null bytes (`%00`), fragments (`#`), encoded queries (`%3F`), trailing dots/spaces (`/api./`, `/api%20/`), matrix params, and `X-Original-URL`/`X-Rewrite-URL` overrides.
+## 6. Live 19-browser benchmark (`benchmarks/results.json`)
 
----
+Measured against a live VeilBreak server in `strict` mode (`2 / 2` clean Linux desktop controls allowed, `15 / 17` automation tools blocked passively at `19.7 ms` median probe time, `17 / 17` blocked with Stage-2 clicks):
 
-## Honest Threat Model & Irreducible Boundaries
+| Browser / Tool | Category | Stage 1 | Stage 2 | Triggered signals |
+| :--- | :--- | :-: | :-: | :--- |
+| Google Chrome 158 (Clean Desktop) | Control | ALLOW (0) | ALLOW (+0) | `CLEAN` (`10.1 ms`) |
+| Mozilla Firefox 153 ESR (Clean Desktop) | Control | ALLOW (0) | ALLOW (+0) | `CLEAN` (`53.0 ms`) |
+| `curl` / Python `urllib` | Tier 1 | BLOCK (6) | n/a | `ATTEST_REQUIRED`, `TICKET_REPLAYED_OR_INVALID` |
+| Playwright Chromium (Headless / Headed) | Tier 2 | BLOCK (6) | n/a / BLOCK (+4) | `AUTOMATION_UA_DENIED` / `WEBDRIVER_FLAG`, `TELEPORT_CLICK` |
+| Playwright Firefox 151 (Headless / Headed) | Tier 2 | BLOCK (8) | BLOCK (+4) | `WEBDRIVER_FLAG`, `VIEWPORT_GEOMETRY`, `TELEPORT_CLICK` |
+| Playwright + `playwright-stealth` | Tier 3 | BLOCK (6) | n/a | `AUTOMATION_UA_DENIED` |
+| Puppeteer + `puppeteer-extra-stealth` | Tier 3 | BLOCK (12) | BLOCK (+4) | `WORKER_REALM`, `WEBGL_HARDWARE`, `OS_FONT`, `TELEPORT_CLICK` |
+| CloakBrowser 146 (Headless / Headed) | Tier 4a | BLOCK (12 / 10) | BLOCK (+4) | `CANVAS2D`, `WEBGL_CLEAR`, `AUDIO`, `DOMRECT`, `OS_FONT`, `TELEPORT_CLICK` |
+| Camoufox 158 (Headless) | Tier 4a | BLOCK (4) | BLOCK (+4) | `CANVAS2D_NON_DETERMINISTIC`, `TELEPORT_CLICK` |
+| Camoufox 158 (Headed, clean profile) | Tier 4a | ALLOW (0) | BLOCK (+4) | `TELEPORT_CLICK` (caught at Stage 2) |
+| Patchright (Headless / Headed) | Tier 4b | BLOCK (6 / 2) | n/a / BLOCK (+4) | `AUTOMATION_UA_DENIED` / `VIEWPORT_GEOMETRY`, `TELEPORT_CLICK` |
+| Rebrowser-Playwright (Headless / Headed) | Tier 4b | BLOCK (6 / 2) | n/a / BLOCK (+4) | `AUTOMATION_UA_DENIED` / `VIEWPORT_GEOMETRY`, `TELEPORT_CLICK` |
+| SeleniumBase UC Mode (Headed) | Tier 4b | BLOCK (6) | BLOCK (+6) | `AUTOMATION_GLOBAL`, `VIEWPORT_GEOMETRY`, `UNTRUSTED_CLICK` |
+| Nodriver (Headed) | Tier 4b | ALLOW (0) | BLOCK (+6) | `UNTRUSTED_SYNTHETIC_CLICK` (caught at Stage 2) |
 
-- **Client-side telemetry boundary:** Because `VB_ATTEST_V2` executes inside client JavaScript, a motivated adversary who reverse-engineers `gate.js`, spoofs full desktop headers + Fetch Metadata, fetches a ticket from the same IP/UA, and solves `VB_POW_V2` in a custom script can still submit synthetic `s=0, f=0` telemetry without running a real browser. VeilBreak defeats off-the-shelf `curl`, headless/stealth browsers, and Caido/Burp Repeater replay/edits; always pair with authentication, rate limiting, and server-side business policy.
-- **Stage-1 vs. Stage-2 coverage:** Unmodified headed Chrome/Firefox driven without viewport overrides or synthetic noise (e.g., Nodriver Headed, or Camoufox Headed on a matching-OS zero-noise profile) can pass Stage 1 and are caught at Stage 2 when clicking programmatically. A bot simulating realistic multi-step OS pointer motion or keyboard focus+Enter sits at the irreducible client-side boundary.
-- **Privacy browser & DevTools trade-offs:** Clean native Brave Standard Shields, Firefox Private/ETP FPP, LibreWolf / Firefox RFP (`hw=2/4`), and Safari 17+/iOS 17+ Private Browsing ATP deterministic noise are exempted (and `balanced` `>= 4` scores open DevTools at only `+1`). Multi-signal privacy profiles that simultaneously randomize Canvas + WebGL + Audio non-deterministically (e.g., Tor Browser) can still reach `score >= 4`; pass `allowDevTools: true` (or `antiCdp: false`) in developer environments and audit with `monitor` mode first on Tor-heavy consumer traffic.
+*Clean controls tested on Linux Xvfb desktop; Windows, macOS, Safari/WebKit, and mobile browsers are not yet part of this automated matrix.*
+
+## 7. Honest boundaries and operational caveats
+
+### Security limits
+
+Because browser checks run in client JavaScript, a dedicated attacker who reverse-engineers `gate.js`, spoofs desktop headers, solves PoW, and submits fake `score = 0` JSON sits at the client-side limit. Likewise, a real browser driven with human-like OS mouse motion can pass Stage 2. Always pair VeilBreak with [ProxySnare](https://github.com/HusX99/proxysnare), server-side auth, and rate limiting.
+
+### Browser and app edge cases
+
+- **Open DevTools:** `balanced` scores open DevTools at only `+1` (does not block on its own). In `strict` or `paranoid`, pass `allowDevTools: true` (or `antiCdp: false`) when developers keep DevTools open.
+- **Multi-signal privacy browsers:** Clean Brave Shields, Firefox privacy modes, and Safari Private Browsing consistent privacy noise are exempted. Profiles that randomize Canvas, WebGL, and Audio together (such as Tor Browser) can still hit `score >= 4`; test with `monitor` mode first if Tor users visit your site.
+- **Plain HTML `<form>` posts & sync XHR:** `gate.js` wraps `fetch()` and async `XMLHttpRequest`. Plain HTML `<form>` submissions and legacy sync XHR cannot attach async tickets; convert them to `fetch()` or keep those paths outside `protectedPaths`.
+- **Protected XHR uploads, cross-origin downloads & strict Trusted Types:**
+  - Protected `fetch()` and async XHR use `mode: "same-origin"` so `X-VB-*` headers never leak across cross-origin redirects.
+  - For cross-origin `GET`/`HEAD` redirects (such as CDN downloads), `gate.js` sends `X-VB-Handoff: 1`; VeilBreak's server/middleware returns `200` + `X-VB-Handoff-URL`, which `gate.js` fetches cleanly without credentials or `X-VB-*` headers.
+  - Upload progress events (`xhr.upload`) complete when response headers arrive (`window.VeilBreak.xhrUploadSemantics === "response-coupled"`). Keep endpoints that need streaming upload progress bars outside `protectedPaths` and `protectedRules`.
+  - Under strict Trusted Types CSP without a `defaultPolicy`, XHR HTML and XML responses parse locally through a temporary `blob:` URL (no extra network request). Allow `blob:` in `connect-src`, add a `defaultPolicy`, or exempt those routes if needed.
+
+### Deployment notes
+
+- **Direct middleware & multi-worker scaling:** Unlike `protect`, `createVeilBreakMiddleware` does not auto-inject HTML; add `<script src="/__veilbreak/gate.js"></script>` to your templates. Across multiple Node workers, pass an async `store` adapter (`{ get, set, take, delete }`, such as Redis) or enable sticky sessions.
+- **`<veil-break>` Web Component:** Dispatches `veilbreak-allowed` and `veilbreak-denied` CustomEvents. Child elements inside `<veil-break>` still appear in the raw HTML before JavaScript runs, so keep confidential data behind protected `/api/*` routes.
+
+Modular subpath imports (with bundled `.d.ts` types): `veilbreak/presets`, `veilbreak/probes`, `veilbreak/middleware`, `veilbreak/browser-sdk`, `veilbreak/rate-limit`, and `veilbreak/nl`.

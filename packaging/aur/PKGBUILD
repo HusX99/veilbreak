@@ -1,12 +1,14 @@
 # Maintainer: Houssem eddine Benazzi <husx99@users.noreply.github.com>
-# Arch Linux AUR binary package template — deterministic asset checksums match GitHub Release SHA256SUMS.txt
+# Arch Linux AUR binary package template for upcoming Apache-2.0 releases.
+# release.yml populates pkgver and sha256sums from the release's SHA256SUMS.txt on tag publish.
+# Note: v2.3.0 was tagged prior to the Apache-2.0 license switch; publish from the next tagged release.
 pkgname=veilbreak-bin
-pkgver=2.2.0
+pkgver=2.3.0
 pkgrel=1
 pkgdesc="Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate"
 arch=('any')
 url="https://github.com/HusX99/veilbreak"
-license=('MIT')
+license=('Apache-2.0')
 depends=('nodejs>=20')
 provides=('veilbreak')
 conflicts=('veilbreak')
@@ -27,14 +29,14 @@ noextract=(
   "LICENSE-${pkgver}"
   "README-${pkgver}.md"
 )
-# Verified against https://github.com/HusX99/veilbreak/releases/download/v2.2.0/SHA256SUMS.txt
+# Verified against https://github.com/HusX99/veilbreak/releases/download/v2.3.0/SHA256SUMS.txt
 sha256sums=(
-  'bf79e672bed00b09d56aa629e8308bdcb90b951602b01165b3d0a51cdf34ed09'
-  '70eb60d68a9a817e379292d240133a4abd2f06381f192391caef312742bd51bf'
-  '28936b16a383bc1b19d33b23f48d4ce9f2a79fb1ee3641bf907ea621bed32750'
-  'adaea2dc399763f6fe1852b47c1509369bf0ea97cd80f4a3f244f85bf2dd2ed1'
+  '5506416d847df9f54bd90c6096fbcfe14adfa1019583d8e13b5c377b5bda2a11'
+  'a0a5f41691dcfef2d449713779dc8371f033b31ffa2908ed443d1acbe24ea507'
+  '6e60be90fba9c058d1424d8b581a3a3e4d8d3aca77712fae7cf24f22c6ab4fe2'
+  '973002fd2d8a706eab872ae0f05d72c3faf97c13910fcb5e1f4bf1e79193bd49'
   '868b19bb78b96ec4f9eb334659573ed41ae022350b02721c327c959e78c8dab7'
-  '402f9a9a630d4e126b1a2687c5f0380c16c90d3bc94ae981e480a9e008e9cae7'
+  '19cf47334d1e32d1b24adb8f7b94601c7c1ee25c2433815bef2b0a7cb9baae95'
 )
 
 package() {

@@ -1,34 +1,19 @@
-# VeilBreak Packaging & Multi-Distro Distribution Guide
+# Packaging & Distribution Guide
 
-VeilBreak is a zero-dependency Node.js (`>= 20.0.0`) CLI, reverse-proxy middleware, and browser integrity SDK distributed as:
+[Back to README](../README.md) | [Beginner's Guide](./getting-started-beginners.md) | [Browser Checks & Threat Model](./invariants-and-threat-model.md)
 
-- **Linux native packages** (`.deb`, `.rpm`, `.apk`) built declaratively with [`nFPM`](https://nfpm.goreleaser.com) (`packaging/nfpm.yaml`)
-- **Single-file standalone CLI** (`veilbreak-cli.cjs`) + **byte-capped browser gate bundles** (`veilbreak-gate.js`, `veilbreak-gate.balanced.js`, each `< 145,000 B`) + **SHA-384 `SRI.txt`**
-- **npm tarball** (`veilbreak-<version>.tgz`, strict allowlist excluding `dist/`, `packaging/`, `benchmarks/`, and `flake.nix`)
-- **Cross-OS package manager manifests** for **Arch AUR**, **Homebrew Tap**, **Scoop**, and **Nix Flakes**
+VeilBreak ships as a zero-dependency Node.js 20+ CLI, reverse-proxy middleware, and browser integrity SDK distributed as:
 
-Every release asset is published on [GitHub Releases](https://github.com/HusX99/veilbreak/releases) alongside a unified `SHA256SUMS.txt`.
+- Native Linux packages (`.deb`, `.rpm`, `.apk`) built with [nFPM](https://nfpm.goreleaser.com) (`packaging/nfpm.yaml`)
+- Single-file standalone CLI (`veilbreak-cli.cjs`), browser gate bundles (`veilbreak-gate.js`, `veilbreak-gate.balanced.js`, each under 145 KB), and `SRI.txt`
+- npm tarball (`veilbreak-<version>.tgz`, excluding `dist/`, `packaging/`, `benchmarks/`, and `flake.nix`)
+- Package manager templates for Arch AUR, Homebrew, Scoop, and Nix Flakes
 
----
+All release files are published on [GitHub Releases](https://github.com/HusX99/veilbreak/releases) with `SHA256SUMS.txt`.
 
-## 1. Installed File Layout (Linux Packages)
+## 1. Installing VeilBreak
 
-All native Linux packages (`arch: all` / `noarch`) install the identical, self-contained layout:
-
-| Path | Mode | Contents |
-| :--- | :-: | :--- |
-| `/usr/bin/veilbreak` | `0755` | Standalone zero-dependency `veilbreak-cli.cjs` (`#!/usr/bin/env node`) |
-| `/usr/share/veilbreak/veilbreak-gate.js` | `0644` | Strict standalone browser gate bundle (`< 145 KB`) |
-| `/usr/share/veilbreak/veilbreak-gate.balanced.js` | `0644` | Balanced standalone browser gate bundle (`< 145 KB`) |
-| `/usr/share/veilbreak/SRI.txt` | `0644` | Exact SHA-384 Subresource Integrity hashes and HTML `<script>` tags |
-| `/usr/share/doc/veilbreak/LICENSE` | `0644` | MIT License |
-| `/usr/share/doc/veilbreak/README.md` | `0644` | Quickstart, presets, and honest boundaries |
-
----
-
-## 2. Installing on Linux, macOS & Windows
-
-### Debian 13 (Trixie) — `.deb` (Native Node.js 20+)
+### Debian 13 (Trixie) (`.deb`)
 
 ```bash
 VER=2.3.0
@@ -39,9 +24,9 @@ sudo apt-get update && sudo apt-get install -y "./veilbreak_${VER}-1_all.deb"
 veilbreak --help
 ```
 
-### Ubuntu 24.04 LTS (Noble) — `.deb` (Requires Node.js >= 20)
+### Ubuntu 24.04 LTS (Noble) (`.deb`)
 
-Ubuntu 24.04's default `universe` archive ships Node.js `18.19.x` (EOL), while VeilBreak requires Node.js `>= 20`. Configure NodeSource Node 22 LTS first, then install the `.deb`:
+Ubuntu 24.04 ships Node.js 18 by default, so add NodeSource Node 22 first:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
@@ -57,28 +42,20 @@ sudo apt-get install -y "./veilbreak_${VER}-1_all.deb"
 veilbreak --help
 ```
 
-### Fedora 42+ — `.rpm` (Native Node.js 22)
+### Fedora 42+ & Rocky Linux 9 / RHEL 9 (`.rpm`)
 
 ```bash
+# Fedora 42+ (Node.js 22 included):
 VER=2.3.0
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak-${VER}-1.noarch.rpm"
 sudo dnf install -y "./veilbreak-${VER}-1.noarch.rpm"
 veilbreak --help
+
+# On Rocky Linux 9 / AlmaLinux 9 / RHEL 9, enable Node 22 first:
+# sudo dnf module enable -y nodejs:22
 ```
 
-### Rocky Linux 9 / RHEL 9 / AlmaLinux 9 — `.rpm`
-
-Enable the official `nodejs:22` AppStream module before installing:
-
-```bash
-sudo dnf module enable -y nodejs:22
-VER=2.3.0
-curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak-${VER}-1.noarch.rpm"
-sudo dnf install -y "./veilbreak-${VER}-1.noarch.rpm"
-veilbreak --help
-```
-
-### Alpine Linux 3.21+ — `.apk` (Native Node.js 22)
+### Alpine Linux 3.21+ (`.apk`)
 
 ```bash
 VER=2.3.0
@@ -89,27 +66,22 @@ veilbreak --help
 
 ### Arch Linux (AUR)
 
-Template: `packaging/aur/PKGBUILD` (`veilbreak-bin`, `depends=('nodejs>=20')`).
+Template: `packaging/aur/PKGBUILD` (`veilbreak-bin`, `depends=('nodejs>=20')`):
 
 ```bash
-# Build & install locally from the repository template
 mkdir -p /tmp/veilbreak-aur && cp packaging/aur/PKGBUILD /tmp/veilbreak-aur/
 (cd /tmp/veilbreak-aur && makepkg -si)
 ```
 
-### Nix / NixOS (Flakes — Linux & macOS)
-
-Root `flake.nix` builds VeilBreak hermetically with `nodejs_22`:
+### Nix / NixOS (Linux & macOS)
 
 ```bash
-# Run immediately without installing
 nix run github:HusX99/veilbreak -- --help
-
-# Install into your user profile
+# Or install into your profile:
 nix profile install github:HusX99/veilbreak
 ```
 
-### macOS & Linux — Homebrew Tap
+### Homebrew (macOS & Linux)
 
 Formula template: `packaging/homebrew/veilbreak.rb` (for `HusX99/homebrew-tap`):
 
@@ -118,9 +90,9 @@ brew tap HusX99/tap
 brew install HusX99/tap/veilbreak
 ```
 
-### Windows — Scoop & WinGet
+### Scoop (Windows)
 
-Scoop manifest template: `packaging/scoop/veilbreak.json` (for `HusX99/scoop-bucket`):
+Manifest template: `packaging/scoop/veilbreak.json` (for `HusX99/scoop-bucket`):
 
 ```powershell
 scoop bucket add husx99 https://github.com/HusX99/scoop-bucket
@@ -128,44 +100,37 @@ scoop install husx99/veilbreak
 veilbreak --help
 ```
 
-For **WinGet** (`microsoft/winget-pkgs`), publish a `Portable` manifest wrapping `veilbreak-cli.cjs` or an npm-backed command shim referencing the versioned GitHub Release URLs and `SHA256SUMS.txt`.
-
-### npm (Node.js Library, Middleware & CLI)
+### npm
 
 ```bash
-# Install directly from a release tarball or registry
 npm install veilbreak
 npx veilbreak explain "block stealth browsers on http://localhost:3000" --json
 ```
 
----
+## 2. Installed Linux package layout
 
-## 3. Building Linux Packages Locally (`nFPM v2.49.0`)
+All `.deb`, `.rpm`, and `.apk` packages are architecture-independent (`all` / `noarch`):
+
+| Path | Mode | Contents |
+| :--- | :-: | :--- |
+| `/usr/bin/veilbreak` | `0755` | Standalone zero-dependency CLI (`veilbreak-cli.cjs`) |
+| `/usr/share/veilbreak/veilbreak-gate.js` | `0644` | Strict standalone browser gate (< 145 KB) |
+| `/usr/share/veilbreak/veilbreak-gate.balanced.js` | `0644` | Balanced standalone browser gate (< 145 KB) |
+| `/usr/share/veilbreak/SRI.txt` | `0644` | SHA-384 Subresource Integrity hashes and `<script>` tags |
+| `/usr/share/doc/veilbreak/LICENSE` | `0644` | Apache License 2.0 |
+| `/usr/share/doc/veilbreak/README.md` | `0644` | Project documentation |
+
+## 3. Building Linux packages locally (`nFPM v2.49.0`)
 
 ```bash
-# 1. Build standalone CLI, gate bundles, SRI.txt, and SHA256SUMS.txt
 npm run build:release
 
-# 2. Download & verify pinned nFPM v2.49.0 (Linux x86_64)
 NFPM_VER="2.49.0"
 curl -fsSLO "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_x86_64.tar.gz"
 echo "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7  nfpm_${NFPM_VER}_Linux_x86_64.tar.gz" | sha256sum -c -
 tar -xzf "nfpm_${NFPM_VER}_Linux_x86_64.tar.gz" nfpm
 
-# 3. Generate .deb, .rpm, and .apk packages
 ./nfpm package -f packaging/nfpm.yaml -p deb -t dist/
 ./nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
 ./nfpm package -f packaging/nfpm.yaml -p apk -t dist/
 ```
-
----
-
-## 4. Maintainer Registry Publishing Guide
-
-1. **GitHub Releases (Automated):** Pushing a `v*` tag triggers `.github/workflows/release.yml`, which runs the full Linux cgroup v2 + strict TypeScript suite, builds standalone bundles + npm `.tgz` + `.deb`/`.rpm`/`.apk`, smoke-tests all three Linux packages inside `debian:13-slim`, `fedora:42`, and `alpine:3.21` containers, generates `SHA256SUMS.txt`, and publishes every asset via `softprops/action-gh-release@v2`.
-2. **APT / RPM Repositories:** Push the release `.deb` and `.rpm` artifacts to **Cloudsmith**, **openSUSE OBS**, or a GPG-signed GitHub Pages `reprepro` / `createrepo_c` repository so users can upgrade via `apt upgrade` / `dnf upgrade`.
-3. **AUR (`veilbreak-bin`):** Sync `packaging/aur/PKGBUILD` with the new `pkgver` and `SHA256SUMS.txt` hashes, regenerate `.SRCINFO` via `makepkg --printsrcinfo > .SRCINFO`, and push to `ssh://aur@aur.archlinux.org/veilbreak-bin.git`.
-4. **Homebrew Tap (`HusX99/homebrew-tap`):** Copy `packaging/homebrew/veilbreak.rb` to `Formula/veilbreak.rb` after updating `url` and `sha256` digests from `SHA256SUMS.txt`.
-5. **Scoop (`HusX99/scoop-bucket`):** Copy `packaging/scoop/veilbreak.json` to `bucket/veilbreak.json`; Scoop's built-in `checkver` + `autoupdate` tracks new GitHub Releases and verifies hashes directly against `SHA256SUMS.txt`.
-6. **npm Trusted Publishing (OIDC):** Configure Trusted Publishing on `npmjs.com` for `HusX99/veilbreak` (`.github/workflows/release.yml`, `id-token: write`) and publish with `npm publish --provenance --access public` (no long-lived `NPM_TOKEN` secrets required).
-7. **GHCR (OCI Container):** Optionally publish a minimal distroless/Node 22 Alpine container image to `ghcr.io/husx99/veilbreak` installing `/usr/bin/veilbreak` from `veilbreak_<ver>-r1_noarch.apk` for Kubernetes sidecar deployments.

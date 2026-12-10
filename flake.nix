@@ -63,7 +63,7 @@
             meta = with pkgs.lib; {
               description = "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate";
               homepage = "https://github.com/HusX99/veilbreak";
-              license = licenses.mit;
+              license = licenses.asl20;
               mainProgram = "veilbreak";
               platforms = platforms.unix;
             };
