@@ -3,6 +3,12 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.3.5] - 2026-12-10
+
+### Changed
+- Eliminated CI/CD duplication between GitHub Actions and CircleCI: GitHub Actions owns cross-platform Node 20/22 Linux, Windows, and macOS tests with `concurrency` guards and pinned `typescript@5.9.3` / `@types/node@22.20.8`, while CircleCI runs fast Docker-executor native packaging (`cimg/node:22.14`) and verifies installed CLI, gate assets, and probe exports across all 5 Linux distros.
+- Parallelized `test` and `build` in `release.yml`, enforced strict SemVer tag validation and `prerelease` flags, gated `publish-oci` on `release` with symmetric `no-cache` dual-arch Trivy scans, pinned 100% of GitHub Actions to commit SHAs, switched `security.yml` to a single-pass Trivy FS SARIF CRITICAL gate (`vuln,secret,misconfig`) and full-history Gitleaks fallback, and pinned the official Arch AUR Ed25519 host key.
+
 ## [2.3.4] - 2026-12-10
 
 ### Changed

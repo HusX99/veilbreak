@@ -2,13 +2,16 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
-    tags: ["v*"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -20,14 +23,17 @@ jobs:
         node: ["20", "22"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Verify zero-dependency CLI, gate emitter, and standalone release bundle
+      - name: Verify zero-dependency CLI, gate emitter, standalone release bundle & nfpm version parity
         run: |
+          set -euo pipefail
           node bin/veilbreak.js --help >/dev/null
           node bin/veilbreak.js protect --help >/dev/null
           node bin/veilbreak.js explain "block stealth browsers on http://localhost:3000 behind nginx" --json >/dev/null
@@ -35,8 +41,11 @@ jobs:
           ./dist/veilbreak-cli.cjs --help >/dev/null
           ./dist/veilbreak-cli.cjs explain "do not disable protection on http://[::1]:3000/v2" --json >/dev/null
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          PKG_VER="$(node -p 'require("./package.json").version')"
+          grep -Eq "^version:[[:space:]]*\"?${PKG_VER}\"?$" packaging/nfpm.yaml
 
       - name: Verify strict npm tarball allowlist (even when dist/ exists on disk)
+        if: matrix.node == '22'
         run: |
           npm pack --dry-run
           npm pack --dry-run --json | node -e '
@@ -56,8 +65,12 @@ jobs:
           '
           rm -rf dist
 
-      - name: Install TypeScript for strict declaration checks
-        run: npm install --no-save typescript @types/node
+      - name: Clean dist/ before test suite (Node 20)
+        if: matrix.node != '22'
+        run: rm -rf dist
+
+      - name: Install pinned TypeScript for strict declaration checks
+        run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 
       - name: Run Node.js test suite (with mandatory TypeScript consumer checks)
         env:
@@ -72,6 +85,7 @@ jobs:
           npm test
 
       - name: Verify TypeScript declarations (root + all subpath exports)
+        if: matrix.node == '22'
         run: |
           trap 'rm -f .ci_typecheck.mts' EXIT
           cat <<'EOF' > .ci_typecheck.mts
@@ -129,111 +143,31 @@ jobs:
           EOF
           npx tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --types node .ci_typecheck.mts
 
-  package-linux:
-    name: Build Linux Packages (.deb/.rpm/.apk)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Build release bundle and Linux packages via nFPM v2.49.0
-        run: |
-          set -euo pipefail
-          npm run build:release
-          PKG_VER="$(node -p 'require("./package.json").version')"
-          grep -Eq "^version:[[:space:]]*\"?${PKG_VER}\"?$" packaging/nfpm.yaml
-
-          mkdir -p /tmp/nfpm
-          curl -fsSL -o /tmp/nfpm/nfpm_2.49.0_Linux_x86_64.tar.gz \
-            "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz"
-          echo "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7  /tmp/nfpm/nfpm_2.49.0_Linux_x86_64.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/nfpm/nfpm_2.49.0_Linux_x86_64.tar.gz -C /tmp/nfpm nfpm
-
-          mkdir -p pkg-out
-          /tmp/nfpm/nfpm package -f packaging/nfpm.yaml -p deb -t pkg-out/
-          /tmp/nfpm/nfpm package -f packaging/nfpm.yaml -p rpm -t pkg-out/
-          /tmp/nfpm/nfpm package -f packaging/nfpm.yaml -p apk -t pkg-out/
-          ls -la pkg-out
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: veilbreak-linux-packages
-          path: pkg-out/
-          retention-days: 5
-          if-no-files-found: error
-
-  debian-13-package-check:
-    name: Debian 13 (.deb) Package Smoke Check
-    needs: package-linux
-    runs-on: ubuntu-latest
-    container:
-      image: debian:13-slim
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: veilbreak-linux-packages
-          path: pkg-out
-
-      - name: Install .deb and smoke-test CLI, explain, gate & probe exports
-        run: |
-          set -eu
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y --no-install-recommends ./pkg-out/veilbreak_*.deb
-          node -v
-          test -x /usr/bin/veilbreak
-          test -f /usr/share/veilbreak/veilbreak-gate.js
-          test -f /usr/share/veilbreak/veilbreak-gate.balanced.js
-          test -f /usr/share/veilbreak/SRI.txt
-          veilbreak --help | grep -q "VeilBreak v"
-          veilbreak explain "block stealth browsers on http://localhost:3000" --json | node -e '
-            const fs = require("node:fs");
-            const plan = JSON.parse(fs.readFileSync(0, "utf8"));
-            if (!plan.ok || plan.intent !== "protect" || plan.options?.target !== "http://localhost:3000") {
-              console.error("Unexpected explain output:", plan);
-              process.exit(1);
-            }
-          '
-          veilbreak gate --json | node -e '
-            const fs = require("node:fs");
-            const gate = JSON.parse(fs.readFileSync(0, "utf8"));
-            if (!gate.sri || !String(gate.sri).startsWith("sha384-")) {
-              console.error("Unexpected gate output:", gate);
-              process.exit(1);
-            }
-          '
-          node -e '
-            const vb = require("/usr/bin/veilbreak");
-            const clean = vb.evaluateTelemetry({ webdriver: false, platform: "Linux x86_64" }, { mode: "strict" });
-            const bot = vb.evaluateTelemetry({ webdriver: true, platform: "Linux x86_64" }, { mode: "strict" });
-            if (clean.blocked !== false || bot.blocked !== true) {
-              console.error("Unexpected probe evaluation:", { clean, bot });
-              process.exit(1);
-            }
-            console.log("Debian 13 .deb probe smoke OK:", { cleanScore: clean.score, botScore: bot.score });
-          '
-
   windows-check:
     name: Windows (windows-2025, Node 22)
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
       - name: Build standalone release bundle & verify CLI on Windows
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           npm run build:release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node dist/veilbreak-cli.cjs --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $plan = node dist/veilbreak-cli.cjs explain "block stealth browsers on http://localhost:3000" --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not $plan.ok -or $plan.intent -ne "protect") { throw "Unexpected explain plan" }
           $gate = node dist/veilbreak-cli.cjs gate --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not ($gate.sri -like "sha384-*")) { throw "Unexpected gate SRI" }
           node -e '
             const fs = require("node:fs");
@@ -251,8 +185,8 @@ jobs:
           '
           Remove-Item -Recurse -Force dist
 
-      - name: Install TypeScript for declaration parity checks
-        run: npm install --no-save typescript @types/node
+      - name: Install pinned TypeScript for declaration parity checks
+        run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 
       - name: Run core cross-platform VeilBreak tests on Windows
         env:
@@ -264,9 +198,11 @@ jobs:
     name: macOS (macos-15, Node 22)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
@@ -288,8 +224,8 @@ jobs:
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           rm -rf dist
 
-      - name: Install TypeScript for declaration parity checks
-        run: npm install --no-save typescript @types/node
+      - name: Install pinned TypeScript for declaration parity checks
+        run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 
       - name: Run core cross-platform VeilBreak tests on macOS
         env:

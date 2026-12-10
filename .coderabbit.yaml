@@ -31,7 +31,7 @@ reviews:
     - path: ".github/workflows/**/*.yml"
       instructions: "Verify Node 20/22/24 CI steps, strict TypeScript checking, npm pack hygiene checks, least-privilege permissions, zero secrets.* in if: expressions, Trivy/gitleaks/Cosign/SLSA attestation integrity, and zero Python usage."
     - path: ".circleci/**"
-      instructions: "Verify CircleCI v2.1 hybrid VM build-and-test and multi-distro package smoke matrix (Debian 13, Ubuntu 24.04, Fedora 42, Rocky 9, Alpine 3.21), SHA-256 verification of pinned tools, strict npm pack allowlist checks, and zero Python usage."
+      instructions: "Verify CircleCI v2.1 fast Docker packaging (cimg/node:22.14) and 5-distro package smoke matrix (Debian 13, Ubuntu 24.04, Fedora 42, Rocky 9, Alpine 3.21), SHA-256 verification of pinned tools, strict npm pack allowlist checks, and zero Python usage (complementary to GitHub Actions cross-platform tests)."
     - path: "packaging/**"
       instructions: "Verify version and SHA-256 parity with package.json and release SHA256SUMS.txt across nFPM (.deb/.rpm/.apk), Homebrew formula, Scoop manifest, and Arch AUR PKGBUILD; ensure Node.js >= 20 runtime constraints and clean installed file permissions."
     - path: "Dockerfile"

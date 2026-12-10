@@ -1,12 +1,13 @@
-# CircleCI v2.1 configuration — Hybrid Linux VM Build/Test + Parallel Multi-Distro Package Smoke Matrix
+# CircleCI v2.1 configuration — Linux Native Packaging & 5-Distro Smoke Matrix
+# Complementary to GitHub Actions (zero overlap with GHA Node 20/22/Windows/macOS test suites).
 version: 2.1
 
 commands:
   verify-installed-veilbreak:
-    description: "Verify installed /usr/bin/veilbreak CLI, gate bundles, SRI, and JSON explain output"
+    description: "Verify installed /usr/bin/veilbreak CLI, gate bundles, SRI, JSON explain & probe exports"
     steps:
       - run:
-          name: Verify installed VeilBreak package and CLI
+          name: Verify installed VeilBreak package, CLI and probe runtime
           shell: /bin/sh -eu
           command: |
             echo "Node.js: $(node -v)"
@@ -40,27 +41,26 @@ commands:
               }
               console.log("gate SRI OK:", gate.sri);
             '
+            node -e '
+              const vb = require("/usr/bin/veilbreak");
+              const clean = vb.evaluateTelemetry({ webdriver: false, platform: "Linux x86_64" }, { mode: "strict" });
+              const bot = vb.evaluateTelemetry({ webdriver: true, platform: "Linux x86_64" }, { mode: "strict" });
+              if (clean.blocked !== false || bot.blocked !== true) {
+                console.error("Unexpected probe evaluation:", { clean, bot });
+                process.exit(1);
+              }
+              console.log("Probe smoke OK:", { cleanScore: clean.score, botScore: bot.score });
+            '
 
 jobs:
   build-and-test:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
+    docker:
+      - image: cimg/node:22.14
     steps:
       - checkout
 
       - run:
-          name: Ensure Node.js 22 LTS
-          command: |
-            export NVM_DIR="/opt/circleci/.nvm"
-            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-            nvm install 22
-            nvm use 22
-            NODE22_BIN="$(dirname "$(command -v node)")"
-            echo "export PATH=\"${NODE22_BIN}:\$PATH\"" >> "$BASH_ENV"
-
-      - run:
-          name: Build standalone release artifacts, verify npm allowlist & package .deb/.rpm/.apk via nFPM v2.49.0
+          name: Build standalone release artifacts & package .deb/.rpm/.apk via nFPM v2.49.0
           command: |
             set -euo pipefail
             node -v
@@ -68,25 +68,26 @@ jobs:
             ./dist/veilbreak-cli.cjs --help >/dev/null
             (cd dist && sha256sum -c SHA256SUMS.txt)
 
-            # Verify strict npm tarball allowlist (even when dist/, packaging/, and flake.nix exist on disk)
-            npm pack --dry-run
+            PKG_VER="$(node -p 'require("./package.json").version')"
+            grep -Eq "^version:[[:space:]]*\"?${PKG_VER}\"?$" packaging/nfpm.yaml
+
             npm pack --dry-run --json | node -e '
               const fs = require("node:fs");
               const data = JSON.parse(fs.readFileSync(0, "utf8"));
               const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
               const files = (data[0]?.files || []).map((f) => String(f.path || ""));
+              if (files.length === 0) {
+                console.error("ERROR: npm pack produced zero files");
+                process.exit(1);
+              }
               const bad = files.filter((p) => !allowRe.test(p));
-              if (files.length === 0 || bad.length > 0) {
+              if (bad.length > 0) {
                 console.error("ERROR: Disallowed file(s) leaked into npm tarball:", bad);
                 process.exit(1);
               }
+              console.log(`Strict npm tarball allowlist verified (${files.length} files, 0 leaks)`);
             '
 
-            # Verify packaging/nfpm.yaml version matches package.json
-            PKG_VER="$(node -p 'require("./package.json").version')"
-            grep -Eq "^version:[[:space:]]*\"?${PKG_VER}\"?$" packaging/nfpm.yaml
-
-            # Download & verify pinned nFPM v2.49.0
             NFPM_DIR="/tmp/nfpm-2.49.0"
             mkdir -p "$NFPM_DIR"
             curl -fsSL -o "$NFPM_DIR/nfpm_2.49.0_Linux_x86_64.tar.gz" \
@@ -94,7 +95,6 @@ jobs:
             echo "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7  $NFPM_DIR/nfpm_2.49.0_Linux_x86_64.tar.gz" | sha256sum -c -
             tar -xzf "$NFPM_DIR/nfpm_2.49.0_Linux_x86_64.tar.gz" -C "$NFPM_DIR" nfpm
 
-            # Package native Linux .deb, .rpm, and .apk artifacts
             rm -rf /tmp/veilbreak-artifacts
             mkdir -p /tmp/veilbreak-artifacts/packages
             "$NFPM_DIR/nfpm" package -f packaging/nfpm.yaml -p deb -t /tmp/veilbreak-artifacts/packages/
@@ -102,9 +102,7 @@ jobs:
             "$NFPM_DIR/nfpm" package -f packaging/nfpm.yaml -p apk -t /tmp/veilbreak-artifacts/packages/
             cp -a dist/. /tmp/veilbreak-artifacts/
             ls -la /tmp/veilbreak-artifacts /tmp/veilbreak-artifacts/packages
-
-            # Clean dist/ before test suite (test 76 asserts repo dist/ does not exist)
-            rm -rf dist
+            rm -rf dist "$NFPM_DIR"
 
       - persist_to_workspace:
           root: /tmp/veilbreak-artifacts
@@ -114,31 +112,6 @@ jobs:
       - store_artifacts:
           path: /tmp/veilbreak-artifacts
           destination: veilbreak-release
-
-      - restore_cache:
-          keys:
-            - veilbreak-ts-v1-{{ arch }}
-
-      - run:
-          name: Install TypeScript compiler for strict consumer declaration checks
-          command: npm install --no-save typescript @types/node
-
-      - save_cache:
-          key: veilbreak-ts-v1-{{ arch }}
-          paths:
-            - node_modules
-
-      - run:
-          name: Run full test suite (with delegated cgroup v2 & strict TypeScript checks)
-          environment:
-            CI_REQUIRE_TSC: "1"
-          command: |
-            CG_ROOT="/sys/fs/cgroup/veilbreak_circleci_$$"
-            sudo mkdir -p "$CG_ROOT/runner"
-            sudo chown -R "$(id -u):$(id -g)" "$CG_ROOT"
-            echo $$ | sudo tee "$CG_ROOT/runner/cgroup.procs" >/dev/null
-            node -e 'require("./benchmarks/run_live_benchmark.js").assertLinuxContainmentReady()'
-            npm test
 
   verify-debian-13:
     docker:
@@ -150,7 +123,7 @@ jobs:
           shell: /bin/sh -eu
           command: |
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq && apt-get install -y --no-install-recommends ca-certificates tar gzip
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates tar gzip
       - attach_workspace:
           at: /tmp/veilbreak-artifacts
       - run:
@@ -158,8 +131,7 @@ jobs:
           shell: /bin/sh -eu
           command: |
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
-            apt-get install -y --no-install-recommends /tmp/veilbreak-artifacts/packages/veilbreak_*.deb
+            apt-get install -y -qq --no-install-recommends /tmp/veilbreak-artifacts/packages/veilbreak_*.deb
       - verify-installed-veilbreak
 
   verify-ubuntu-2404:
@@ -168,11 +140,11 @@ jobs:
     resource_class: small
     steps:
       - run:
-          name: Install workspace prerequisites (ca-certificates, tar, gzip)
+          name: Install workspace prerequisites (ca-certificates, tar, gzip, curl, gnupg)
           shell: /bin/sh -eu
           command: |
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq && apt-get install -y --no-install-recommends ca-certificates tar gzip
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates tar gzip curl gnupg
       - attach_workspace:
           at: /tmp/veilbreak-artifacts
       - run:
@@ -180,15 +152,13 @@ jobs:
           shell: /bin/sh -eu
           command: |
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
-            apt-get install -y --no-install-recommends ca-certificates curl gnupg
             install -d -m 0755 /etc/apt/keyrings
             curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
               | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
             echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
               > /etc/apt/sources.list.d/nodesource.list
             apt-get update -qq
-            apt-get install -y --no-install-recommends /tmp/veilbreak-artifacts/packages/veilbreak_*.deb
+            apt-get install -y -qq --no-install-recommends /tmp/veilbreak-artifacts/packages/veilbreak_*.deb
       - verify-installed-veilbreak
 
   verify-fedora-42:
@@ -206,7 +176,7 @@ jobs:
           name: Install .rpm on Fedora 42 (native Node.js 22)
           shell: /bin/sh -eu
           command: |
-            dnf install -y /tmp/veilbreak-artifacts/packages/veilbreak-*.rpm
+            dnf install -y --setopt=install_weak_deps=False /tmp/veilbreak-artifacts/packages/veilbreak-*.rpm
       - verify-installed-veilbreak
 
   verify-rocky-9:
@@ -225,7 +195,7 @@ jobs:
           shell: /bin/sh -eu
           command: |
             dnf module enable -y nodejs:22
-            dnf install -y /tmp/veilbreak-artifacts/packages/veilbreak-*.rpm
+            dnf install -y --setopt=install_weak_deps=False /tmp/veilbreak-artifacts/packages/veilbreak-*.rpm
       - verify-installed-veilbreak
 
   verify-alpine-321:
