@@ -107,6 +107,7 @@ export interface VeilBreakHeaderEvaluation {
   uaLinux: boolean;
   uaWin: boolean;
   uaMac: boolean;
+  secChPlat: string;
 }
 
 export type CompiledProtectedPathRule =
@@ -208,5 +209,6 @@ export function verifyHandshakeProof(opts?: {
   antiCdp?: boolean;
   allowDevTools?: boolean;
   attestSecret?: Buffer | string;
+  blockSoftwareWebgl?: boolean;
   skipHeaderChecks?: boolean;
 }): VeilBreakVerdict & { cdpActive: boolean };

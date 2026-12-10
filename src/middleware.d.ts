@@ -15,6 +15,7 @@ export interface VeilBreakMiddlewareOptions {
   ticketTtlMs?: number;
   maxTickets?: number;
   maxTicketsPerMinPerIp?: number;
+  storeTimeoutMs?: number;
   ticketPowBits?: number;
   bindIp?: boolean;
   requireFetchMetadata?: boolean;

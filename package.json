@@ -55,7 +55,7 @@
     "url": "https://github.com/HusX99/veilbreak/issues"
   },
   "scripts": {
-    "test": "node --test test/veilbreak.test.js",
+    "test": "node --test test/veilbreak.test.js test/fuzz-invariants.test.js",
     "demo": "node bin/veilbreak.js demo",
     "bench": "node benchmarks/run_live_benchmark.js",
     "build:release": "node scripts/build-release.js"

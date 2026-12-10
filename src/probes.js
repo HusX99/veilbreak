@@ -399,8 +399,9 @@ function stripSchemeAndAuthority(rawUrl) {
   let s = String(rawUrl || "/").trimStart();
   if (!s) return "/";
   if (s.charCodeAt(0) === 47) return s;
-  if (/^https?:\/\//i.test(s)) {
-    const afterScheme = s.indexOf("://") + 3;
+  if (/^https?:[\\/]+/i.test(s)) {
+    let afterScheme = s.indexOf(":") + 1;
+    while (afterScheme < s.length && (s[afterScheme] === "/" || s[afterScheme] === "\\")) afterScheme++;
     const slashIdx = s.indexOf("/", afterScheme);
     const backslashIdx = s.indexOf("\\", afterScheme);
     const qIdx = s.indexOf("?", afterScheme);
@@ -519,32 +520,56 @@ function expandPathCandidates(rawUrl) {
     set.add(n2);
     set.add(trimSegmentNoise(n1));
     set.add(trimSegmentNoise(n2));
+    const spaceTrimmed = String(decVal || "/")
+      .replace(/\0/g, "")
+      .replace(/\\/g, "/")
+      .split("/")
+      .map((seg) => stripMatrixParam(seg).trimEnd())
+      .join("/");
+    if (spaceTrimmed !== decVal) {
+      const n3 = normalizeDecodedPathname(spaceTrimmed);
+      set.add(n3);
+      set.add(trimSegmentNoise(n3));
+    }
   };
 
-  addRawOnly(rawPath);
+  const expandSinglePath = (pStr) => {
+    addRawOnly(pStr);
+    // Decode pStr in at most 2 passes total (splitting on literal '#' decodes disjoint halves with zero overlap!)
+    const rawHash = pStr.indexOf("#");
+    let dec;
+    if (rawHash >= 0) {
+      const rawBefore = pStr.slice(0, rawHash);
+      addRawOnly(rawBefore);
+      const decBefore = decodePercent2(rawBefore);
+      addDecoded(decBefore);
+      const decAfter = decodePercent2(pStr.slice(rawHash + 1));
+      dec = `${decBefore}#${decAfter}`;
+    } else {
+      dec = decodePercent2(pStr);
+    }
+    addDecoded(dec);
 
-  // Decode rawPath in at most 2 passes total (splitting on literal '#' decodes disjoint halves with zero overlap!)
-  const rawHash = rawPath.indexOf("#");
-  let dec;
-  if (rawHash >= 0) {
-    const rawBefore = rawPath.slice(0, rawHash);
-    addRawOnly(rawBefore);
-    const decBefore = decodePercent2(rawBefore);
-    addDecoded(decBefore);
-    const decAfter = decodePercent2(rawPath.slice(rawHash + 1));
-    dec = `${decBefore}#${decAfter}`;
-  } else {
-    dec = decodePercent2(rawPath);
+    const nullIdx = dec.indexOf("\0");
+    if (nullIdx >= 0) addDecoded(dec.slice(0, nullIdx));
+
+    const decQ = dec.indexOf("?");
+    if (decQ >= 0) addDecoded(dec.slice(0, decQ));
+    const decH = dec.indexOf("#");
+    if (decH >= 0) addDecoded(dec.slice(0, decH));
+  };
+
+  expandSinglePath(rawPath);
+  if (/^[\\/]{2,}/.test(rawPath)) {
+    let lead = 0;
+    while (lead < rawPath.length && (rawPath[lead] === "/" || rawPath[lead] === "\\")) lead++;
+    const nextSlash = rawPath.indexOf("/", lead);
+    const nextBackslash = rawPath.indexOf("\\", lead);
+    const cuts = [nextSlash, nextBackslash].filter((i) => i >= 0);
+    if (cuts.length > 0) {
+      expandSinglePath(rawPath.slice(Math.min(...cuts)));
+    }
   }
-  addDecoded(dec);
-
-  const nullIdx = dec.indexOf("\0");
-  if (nullIdx >= 0) addDecoded(dec.slice(0, nullIdx));
-
-  const decQ = dec.indexOf("?");
-  if (decQ >= 0) addDecoded(dec.slice(0, decQ));
-  const decH = dec.indexOf("#");
-  if (decH >= 0) addDecoded(dec.slice(0, decH));
 
   return Array.from(set);
 }

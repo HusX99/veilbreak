@@ -107,9 +107,43 @@ function serializeRulesForClient(protectedPaths) {
   });
 }
 
+const IPV4_MAPPED_PREFIX = 0xffffn << 32n;
+const IPV4_MAPPED_MASK = ((1n << 96n) - 1n) << 32n;
+
+function stripIpv6Decorations(raw) {
+  let s = String(raw || "").trim().toLowerCase();
+  if (!s || !s.includes(":")) return s;
+  if (s.startsWith("[") && s.endsWith("]")) s = s.slice(1, -1);
+  const pct = s.indexOf("%");
+  if (pct >= 0) s = s.slice(0, pct);
+  return s;
+}
+
 function normalizeIp(ip) {
-  const s = String(ip || "").trim().toLowerCase().replace(/^::ffff:/, "");
-  return s === "::1" ? "127.0.0.1" : s;
+  let s = stripIpv6Decorations(ip);
+  if (!s) return "";
+  if (s === "::1") return "127.0.0.1";
+  if (s.startsWith("::ffff:")) {
+    const rest = s.slice(7);
+    if (parseIpv4Int(rest) !== null) return rest;
+  }
+  if (s.includes(":")) {
+    const v6 = parseIpv6BigInt(s);
+    if (v6 !== null) {
+      if (v6 === 1n) return "127.0.0.1";
+      if ((v6 & IPV4_MAPPED_MASK) === IPV4_MAPPED_PREFIX) {
+        const v4 = Number(v6 & 0xffffffffn);
+        return `${(v4 >>> 24) & 255}.${(v4 >>> 16) & 255}.${(v4 >>> 8) & 255}.${v4 & 255}`;
+      }
+    }
+  }
+  return s;
+}
+
+function isValidIpLiteral(ip) {
+  const s = stripIpv6Decorations(ip);
+  if (!s) return false;
+  return s.includes(":") ? parseIpv6BigInt(s) !== null : parseIpv4Int(s) !== null;
 }
 
 function parseIpv4Int(ip) {
@@ -117,7 +151,7 @@ function parseIpv4Int(ip) {
   if (parts.length !== 4) return null;
   let n = 0;
   for (const p of parts) {
-    if (!/^\d{1,3}$/.test(p)) return null;
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(p)) return null;
     const v = Number(p);
     if (v < 0 || v > 255) return null;
     n = (n << 8) | v;
@@ -126,7 +160,7 @@ function parseIpv4Int(ip) {
 }
 
 function parseIpv6BigInt(ip) {
-  let s = String(ip || "").trim().toLowerCase();
+  let s = stripIpv6Decorations(ip);
   if (!s.includes(":")) return null;
   const lastColon = s.lastIndexOf(":");
   if (lastColon >= 0 && s.slice(lastColon + 1).includes(".")) {
@@ -142,7 +176,7 @@ function parseIpv6BigInt(ip) {
   const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
   const missing = 8 - (left.length + right.length);
   if (halves.length === 1 && missing !== 0) return null;
-  if (halves.length === 2 && missing < 0) return null;
+  if (halves.length === 2 && missing < 1) return null;
   const groups = [...left, ...Array(Math.max(0, missing)).fill("0"), ...right];
   if (groups.length !== 8) return null;
   let acc = 0n;
@@ -207,8 +241,8 @@ function compileTrustedProxies(spec) {
       const raw = String(ip || "").trim().toLowerCase();
       const norm = normalizeIp(raw);
       if (exact.has(norm)) return true;
-      // Fast IPv4 / ::ffff:-mapped IPv4 path: skip BigInt & IPv6 CIDR loops unless a configured IPv6 CIDR actually overlaps ::ffff:0:0/96!
-      if (!norm.includes(":") && (raw === norm || raw.startsWith("::ffff:"))) {
+      // Fast IPv4 / IPv4-mapped IPv6 path: skip BigInt & IPv6 CIDR loops unless a configured IPv6 CIDR actually overlaps ::ffff:0:0/96!
+      if (!norm.includes(":")) {
         if (cidrsV4.length > 0 || hasMappedV6Cidrs) {
           const v4 = parseIpv4Int(norm);
           if (v4 !== null) {
@@ -225,7 +259,7 @@ function compileTrustedProxies(spec) {
             }
           }
         }
-        return false;
+        if (!hasV6Rules || !raw.includes(":")) return false;
       }
       if (hasV6Rules) {
         const rawV6 = parseIpv6BigInt(raw);
@@ -258,6 +292,9 @@ function resolveClientIp(req, trustedProxies, expressTrustsProxy = false, fromTr
         const comma = xff.lastIndexOf(",", end - 1);
         const hop = xff.slice(comma + 1, end).trim();
         if (hop) {
+          if (!isValidIpLiteral(hop)) {
+            return normalizeIp(remoteRaw) || "unknown";
+          }
           firstNonEmpty = hop;
           if (!trustedProxies.has(hop)) return normalizeIp(hop);
         }
@@ -710,7 +747,31 @@ function createVeilBreakMiddleware(options = {}) {
             : null;
 
   const tickets = new Map();
+  const liveIpTickets = new Map();
+  const maxLiveTicketsPerIp = Math.min(maxTickets, Math.max(256, maxTicketsPerMinPerIp * 2));
   const ticketRates = new Map();
+  const storeTimeoutMs =
+    Number.isFinite(options.storeTimeoutMs) && options.storeTimeoutMs >= 10
+      ? Math.min(300_000, Math.floor(options.storeTimeoutMs))
+      : 5_000;
+  const withStoreTimeout = (opPromise) => {
+    const p = Promise.resolve(opPromise);
+    let timer = null;
+    const timeoutP = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("VB_STORE_TIMEOUT")), storeTimeoutMs);
+      if (typeof timer.unref === "function") timer.unref();
+    });
+    // Prevent unhandled rejection if the underlying promise rejects after timeout wins
+    p.catch(() => {});
+    return Promise.race([p, timeoutP]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
+  const decLiveIpTicket = (ipKey) => {
+    const cur = liveIpTickets.get(ipKey);
+    if (!cur || cur <= 1) liveIpTickets.delete(ipKey);
+    else liveIpTickets.set(ipKey, cur - 1);
+  };
   const extStore = options.store && typeof options.store.get === "function" && typeof options.store.set === "function" ? options.store : null;
   if (extStore && typeof extStore.take !== "function" && typeof extStore.delete !== "function" && typeof extStore.del !== "function") {
     throw new Error("VeilBreak options.store must implement 'take', 'delete', or 'del' to enforce single-use tickets");
@@ -817,19 +878,34 @@ function createVeilBreakMiddleware(options = {}) {
       difficulty,
     };
     if (extStore) {
-      await extStore.set(`vb:tk:${tk}`, rec, ticketTtlMs);
+      await withStoreTimeout(extStore.set(`vb:tk:${tk}`, rec, ticketTtlMs));
       return { ticket: tk, challenge, difficulty };
     }
     if (tickets.size >= maxTickets) {
       for (const [k, r] of tickets) {
-        if (r.exp <= now) tickets.delete(k);
-        else break;
+        if (r.exp <= now) {
+          tickets.delete(k);
+          decLiveIpTicket(r.ip);
+        } else break;
       }
       if (tickets.size >= maxTickets) {
         return null;
       }
     }
+    const ipLive = liveIpTickets.get(rec.ip) || 0;
+    if (ipLive >= maxLiveTicketsPerIp) {
+      for (const [k, r] of tickets) {
+        if (r.exp <= now) {
+          tickets.delete(k);
+          decLiveIpTicket(r.ip);
+        } else break;
+      }
+      if ((liveIpTickets.get(rec.ip) || 0) >= maxLiveTicketsPerIp) {
+        return null;
+      }
+    }
     tickets.set(tk, rec);
+    liveIpTickets.set(rec.ip, (liveIpTickets.get(rec.ip) || 0) + 1);
     return { ticket: tk, challenge, difficulty };
   }
 
@@ -840,13 +916,13 @@ function createVeilBreakMiddleware(options = {}) {
     if (extStore) {
       const key = `vb:tk:${tk}`;
       const rec = typeof extStore.take === "function"
-        ? await extStore.take(key)
+        ? await withStoreTimeout(extStore.take(key))
         : await (async () => {
-            const v = await extStore.get(key);
+            const v = await withStoreTimeout(extStore.get(key));
             if (!v) return null;
             let removed;
-            if (typeof extStore.delete === "function") removed = await extStore.delete(key);
-            else if (typeof extStore.del === "function") removed = await extStore.del(key);
+            if (typeof extStore.delete === "function") removed = await withStoreTimeout(extStore.delete(key));
+            else if (typeof extStore.del === "function") removed = await withStoreTimeout(extStore.del(key));
             const confirmedRemoved =
               removed === true || (typeof removed === "number" && Number.isFinite(removed) && removed > 0);
             if (!confirmedRemoved) return null;
@@ -858,12 +934,28 @@ function createVeilBreakMiddleware(options = {}) {
     const rec = tickets.get(tk);
     if (!rec) return null;
     tickets.delete(tk);
+    decLiveIpTicket(rec.ip);
     if (rec.exp <= now) return null;
     return rec;
   }
 
   const prePathCache = new WeakMap();
   const cleanRawPathCache = new WeakMap();
+  let _expressTrustMemoKey = null;
+  let _expressTrustMemoMatcher = null;
+  const expandExpressTrustSpec = (spec) => {
+    const rawItems = Array.isArray(spec) ? spec : String(spec).split(",");
+    const expanded = [];
+    for (const item of rawItems) {
+      const tok = String(item || "").trim().toLowerCase();
+      if (!tok) continue;
+      if (tok === "loopback") expanded.push("127.0.0.0/8", "::1/128");
+      else if (tok === "linklocal") expanded.push("169.254.0.0/16", "fe80::/10");
+      else if (tok === "uniquelocal") expanded.push("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7");
+      else if (/^[\d.:a-f/[\]%]+$/i.test(tok)) expanded.push(tok);
+    }
+    return expanded;
+  };
 
   async function handleInner(req, res, next) {
     const urlStr = req.originalUrl || req.url || "/";
@@ -892,10 +984,30 @@ function createVeilBreakMiddleware(options = {}) {
         const remoteRaw = String(req?.socket?.remoteAddress || req?.ip || "").trim();
         const expressTrustVal = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy") : false;
         const expressTrustFn = req?.app && typeof req.app.get === "function" ? req.app.get("trust proxy fn") : null;
-        const expressTrustsProxy = Boolean(
-          expressTrustVal &&
-            (typeof expressTrustFn !== "function" || (remoteRaw && expressTrustFn(remoteRaw, 0)))
-        );
+        let expressTrustsProxy = false;
+        if (expressTrustVal) {
+          if (typeof expressTrustFn === "function") {
+            expressTrustsProxy = Boolean(remoteRaw && expressTrustFn(remoteRaw, 0));
+          } else if (typeof expressTrustVal === "function") {
+            expressTrustsProxy = Boolean(remoteRaw && expressTrustVal(remoteRaw, 0));
+          } else if (
+            expressTrustVal === true ||
+            (typeof expressTrustVal === "number" && Number.isFinite(expressTrustVal) && expressTrustVal > 0)
+          ) {
+            expressTrustsProxy = true;
+          } else if (typeof expressTrustVal === "string" || Array.isArray(expressTrustVal)) {
+            const key = Array.isArray(expressTrustVal) ? expressTrustVal.join(",") : expressTrustVal;
+            if (key !== _expressTrustMemoKey) {
+              _expressTrustMemoKey = key;
+              _expressTrustMemoMatcher = compileTrustedProxies(expandExpressTrustSpec(expressTrustVal));
+            }
+            expressTrustsProxy = Boolean(
+              remoteRaw && _expressTrustMemoMatcher && _expressTrustMemoMatcher.size > 0 && _expressTrustMemoMatcher.has(remoteRaw)
+            );
+          } else {
+            expressTrustsProxy = false;
+          }
+        }
         const remoteInTrustedProxies = Boolean(remoteRaw && trustedProxies.size > 0 && trustedProxies.has(remoteRaw));
         const fromTrustedProxy = trustedProxies.size > 0 ? remoteInTrustedProxies : expressTrustsProxy;
         _trustCache = { expressTrustsProxy, remoteInTrustedProxies, fromTrustedProxy };
@@ -1544,6 +1656,90 @@ function findTagInsertIndex(html, tagName, lowHtml) {
   return -1;
 }
 
+function stripHtmlComments(s) {
+  if (s.indexOf("<!--") < 0) return s;
+  let out = "";
+  let i = 0;
+  const n = s.length;
+  while (i < n) {
+    const lt = s.indexOf("<", i);
+    if (lt < 0) {
+      out += s.slice(i);
+      break;
+    }
+    out += s.slice(i, lt);
+    if (s.startsWith("<!--", lt)) {
+      let end = -1;
+      if (s.charCodeAt(lt + 4) === 62) {
+        end = lt + 5;
+      } else if (s.startsWith("->", lt + 4)) {
+        end = lt + 6;
+      } else {
+        let j = lt + 4;
+        while (j < n) {
+          const d = s.indexOf("--", j);
+          if (d < 0) break;
+          if (s.charCodeAt(d + 2) === 62) {
+            end = d + 3;
+            break;
+          }
+          if (s.charCodeAt(d + 2) === 33 && s.charCodeAt(d + 3) === 62) {
+            end = d + 4;
+            break;
+          }
+          j = d + 2;
+        }
+      }
+      // Replace real comments with ">" (breaks [^<>]* so commented tokens cannot stitch fake <script src=...> tags)
+      out += ">";
+      i = end < 0 ? n : end;
+      continue;
+    }
+    const nextCh = s.charCodeAt(lt + 1);
+    const isTag =
+      (nextCh >= 65 && nextCh <= 90) ||
+      (nextCh >= 97 && nextCh <= 122) ||
+      nextCh === 47 ||
+      nextCh === 33 ||
+      nextCh === 63;
+    if (!isTag) {
+      out += "<";
+      i = lt + 1;
+      continue;
+    }
+    let j = lt + 1;
+    let quote = 0;
+    while (j < n) {
+      const c = s.charCodeAt(j);
+      if (quote) {
+        if (c === quote) quote = 0;
+      } else if (c === 34 || c === 39) {
+        quote = c;
+      } else if (c === 62) {
+        j++;
+        break;
+      }
+      j++;
+    }
+    const tagChunk = s.slice(lt, j);
+    out += tagChunk;
+    i = j;
+    const rm = /^<(script|style|textarea|title|xmp)(?=[\s/>]|$)/i.exec(tagChunk);
+    if (rm) {
+      const closeRe = new RegExp(`</${rm[1]}(?:[\\t\\n\\f\\r /][^>]*)?>`, "gi");
+      closeRe.lastIndex = i;
+      const cm = closeRe.exec(s);
+      if (cm) {
+        out += cm[0];
+        i = cm.index + cm[0].length;
+      } else {
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 const GATE_SRC_RE_CACHE = new Map();
 function hasGateScriptTag(html, low, baseSrc) {
   if (low && !low.includes(asciiLower(baseSrc))) return false;
@@ -1558,7 +1754,8 @@ function hasGateScriptTag(html, low, baseSrc) {
     GATE_SRC_RE_CACHE.set(baseSrc, entry);
   }
   if (!low && !entry.fastRe.test(html)) return false;
-  return entry.tagRe.test(html);
+  const effectiveHtml = html.indexOf("<!--") >= 0 ? stripHtmlComments(html) : html;
+  return entry.tagRe.test(effectiveHtml);
 }
 
 function injectGateIntoHtml(
@@ -1807,6 +2004,7 @@ function createVeilBreakServer(options = {}) {
     let htmlBootstrapProbe = false;
     let staticAssetProbe = false;
     let cachedReqNormPath = "";
+    let cachedFromTp = false;
     let cachedReqFetchMeta = middleware.preset.requireFetchMetadata;
     if (
       rootProtected &&
@@ -1831,6 +2029,7 @@ function createVeilBreakServer(options = {}) {
       if (!reqNormPath.startsWith(`${basePath}/`)) {
         const remoteRaw = String(req?.socket?.remoteAddress || req?.ip || "").trim();
         const fromTp = Boolean(remoteRaw && trustedProxies.size > 0 && trustedProxies.has(remoteRaw));
+        cachedFromTp = fromTp;
         const reqFetchMeta =
           middleware.preset.requireFetchMetadata &&
           (options.requireFetchMetadata === true || isTrustworthyOriginRequest(req, fromTp));
@@ -1854,7 +2053,47 @@ function createVeilBreakServer(options = {}) {
     }
 
     req[VB_PROXY_HANDOFF_SYM] = true;
-    const middlewareStep = (htmlBootstrapProbe || staticAssetProbe) ? Promise.resolve(false) : Promise.resolve(middleware(req, res));
+    let probeBlocked = false;
+    if ((htmlBootstrapProbe || staticAssetProbe) && middleware.rateLimiter) {
+      try {
+        const probeIp = resolveClientIp(req, trustedProxies, false, cachedFromTp);
+        const rl = middleware.rateLimiter.check({
+          ip: probeIp,
+          userAgent: req.headers["user-agent"] || "",
+          recordHit: htmlBootstrapProbe,
+        });
+        if (rl && rl.blocked) {
+          probeBlocked = true;
+          const retrySec = Math.max(1, Math.ceil((rl.retryAfterMs || 1_000) / 1000));
+          if (options.silentReject) {
+            res.writeHead(429, { "Cache-Control": "no-store", "Retry-After": String(retrySec), "Content-Length": "0" });
+            res.end();
+          } else {
+            const rlBody = exposeDebugHeaders
+              ? { ok: false, error: "VEILBREAK_RATE_LIMITED", retryAfterSec: retrySec }
+              : { ok: false, error: "VEILBREAK_DENIED" };
+            sendJson(
+              res,
+              429,
+              rlBody,
+              { "Retry-After": String(retrySec), "Cache-Control": "no-store", "X-VB-Denied": "1" },
+              req.method === "HEAD",
+              req
+            );
+          }
+        }
+      } catch {
+        probeBlocked = true;
+        if (!res.headersSent) {
+          sendJson(res, 500, { ok: false, error: "VEILBREAK_INTERNAL_ERROR" }, {}, req.method === "HEAD", req);
+        }
+      }
+    }
+    const middlewareStep = probeBlocked
+      ? Promise.resolve(true)
+      : (htmlBootstrapProbe || staticAssetProbe)
+        ? Promise.resolve(false)
+        : Promise.resolve(middleware(req, res));
 
     middlewareStep
       .then((handled) => {
@@ -1967,6 +2206,22 @@ function createVeilBreakServer(options = {}) {
                 return;
               }
               responded = true;
+              const probePath = cachedReqNormPath || normalizePathname(req.url || "/");
+              const isJsonApiMime = mimeEssence === "application/json" || mimeEssence.endsWith("+json");
+              const isBenignProbe = htmlBootstrapProbe
+                ? !isJsonApiMime
+                : (statusCode === 404 || statusCode === 410) && !isJsonApiMime;
+              if (middleware.rateLimiter && statusCode < 500 && !isBenignProbe) {
+                try {
+                  const probeIp = resolveClientIp(req, trustedProxies, false, cachedFromTp);
+                  middleware.rateLimiter.recordProbe({
+                    ip: probeIp,
+                    userAgent: req.headers["user-agent"] || "",
+                    path: probePath,
+                    reason: "WILDCARD_PROBE_NON_ASSET",
+                  });
+                } catch {}
+              }
               if (typeof options.onDetect === "function") {
                 try {
                   options.onDetect({
@@ -1977,7 +2232,7 @@ function createVeilBreakServer(options = {}) {
                     mode,
                     reasons: ["ATTEST_REQUIRED"],
                     method: req.method,
-                    path: normalizePathname(req.url || "/"),
+                    path: probePath,
                   });
                 } catch {}
               }

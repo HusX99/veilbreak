@@ -62,6 +62,9 @@ function compactGeneratedJs(src) {
         .replace(/\) \{/g, "){")
         .replace(/\} else \{/g, "}else{")
         .replace(/\bif \(/g, "if(");
+      if (!trimmed.includes("allowDevTools") && !trimmed.includes("cleanRfpPlaceholder")) {
+        trimmed = trimmed.replace(/ (&&|\|\|) /g, "$1");
+      }
     }
     out.push(trimmed);
   }
@@ -1269,29 +1272,24 @@ ${openBaseRealmCode}
       const w = (cPo() ? await wP : null)?.v;
       if (w) {
         d.workerOk = true; wWr = _isS(w.wr) ? w.wr : ""; d.offscreenCanvasUniqueColors = w.oc || 1;
-        const nB = !(isBrave && cNt()), d3 = /Direct3D11|D3D11|Direct3D9/i, ap = /Apple GPU|Apple M\\d|Intel Iris OpenGL Engine/i;
-        if ((w.pl && rPl && w.pl !== rPl) || (nB && w.hw && navigator.hardwareConcurrency && w.hw !== navigator.hardwareConcurrency) || (w.ua && _ua && w.ua !== _ua) || (nB && wWr && d.webglRenderer && ((d3.test(d.webglRenderer) !== d3.test(wWr)) || (ap.test(d.webglRenderer) !== ap.test(wWr)))) || (antiCdp && w.wd && !d.webdriver) || (w.sd === 0)) {
-          d.workerRealmContradiction = true; sc += 4; fl |= 2048; rs.push("WORKER_REALM_CONTRADICTION");
+        const nB=!(isBrave&&cNt()),d3=/Direct3D11|D3D11|Direct3D9/i,ap=/Apple GPU|Apple M\\d|Intel Iris OpenGL Engine/i;
+        const _uO=(s)=>/iPhone|iPad|iPod/i.test(s)?1:/Android/i.test(s)?2:/Windows NT/i.test(s)?3:/Mac/i.test(s)?4:/Linux/i.test(s)?5:/CrOS/i.test(s)?6:0;
+        const _uK=(h,u)=>{if(h===u)return 1;if(/HeadlessChrome|Playwright|Puppeteer|Electron\\//i.test(u))return 0;const a=_uO(h),b=_uO(u);if(!a||a!==b||/Firefox\\//.test(h)!==/Firefox\\//.test(u)||/WebKit\\//.test(h)!==/WebKit\\//.test(u))return 0;const x=/\\bChrome\\/(\\d+)/.exec(h),y=/\\bChrome\\/(\\d+)/.exec(u);if(Boolean(x)!==Boolean(y))return 0;if(x)return x[1]===y[1];return a===1||a===2||(a===4&&(navigator.maxTouchPoints||0)>1);};
+        if((w.pl&&rPl&&w.pl!==rPl)||(nB&&w.hw&&navigator.hardwareConcurrency&&w.hw!==navigator.hardwareConcurrency)||(w.ua&&_ua&&!_uK(_ua,w.ua))||(nB&&wWr&&d.webglRenderer&&((d3.test(d.webglRenderer)!==d3.test(wWr))||(ap.test(d.webglRenderer)!==ap.test(wWr))))||(antiCdp&&w.wd&&!d.webdriver)||(w.sd===0)){
+          d.workerRealmContradiction=true;sc+=4;fl|=2048;rs.push("WORKER_REALM_CONTRADICTION");
         }
-        if (antiCdp && w.cdp === 1 && !d.cdpRuntimeEnable && cdpW > 0) {
-          d.cdpRuntimeEnable = true; sc += cdpW; fl |= 128; rs.push("CDP_RUNTIME_ENABLE");
-        }
+        if(antiCdp&&w.cdp===1&&!d.cdpRuntimeEnable&&cdpW>0){d.cdpRuntimeEnable=true;sc+=cdpW;fl|=128;rs.push("CDP_RUNTIME_ENABLE");}
       }
     } catch {}
-    let swGl = false;
-    try {
-      swGl = /SwiftShader|Subzero|llvmpipe|Mesa OffScreen|Software Rasterizer|Microsoft Basic Render Driver/i.test(d.webglRenderer || wWr);
-      if (antiCdp && swGl && (_BSW || mode === "paranoid" || d.webdriver || d.automationGlobalArtifact || (/Chrome\\//.test(_ua) && typeof window.chrome === "undefined"))) {
-        d.softwareWebglHeadless = true; sc += 3; fl |= 32768; rs.push("HEADLESS_SOFTWARE_WEBGL");
-      }
-    } catch {}
-    const cNB = cNt(), cleanGeckoFpp = iGk && cNB, _gPb = (isBrave && cNB) || cleanGeckoFpp || (isSaf && cNB);
-    const _v9 = cNB && d.canvas2dRepeatDiff === 0 && (isBrave || ((iGk || isSaf) && !d.workerRealmContradiction));
-    const _rF = iGk && cNB && !d.workerRealmContradiction && !d.webglHardwareLie && !d.domRectSubpixelDrift && !d.engineCoherenceLie && d.silentAudioNonZeroSamples === 0;
-    d.cdpRuntimeEnable = false; d.probeMs = _mMx(0, _mMn(60_000, _mR(_pN() - t0)));
-    if ((!cPo() || d.nativeFunctionTampered) && (fl & 1024) === 0) { mkT(); sc += 4; fl |= 1024; rs.push("NATIVE_FUNCTION_TAMPERED"); }
-    const out = _oc(null);
-    out.score = sc; out.flags = fl; out.platform = d.platform; out.reasons = rs; out.details = d; out.swGl = swGl; out._gPb = _gPb; out.detPrivFarb = _v9; out._rF = _rF; out._aud = _rawAudBytes; out._isSaf = isSaf; out._iGk = iGk;
+    let swGl=false;
+    try{swGl=/SwiftShader|Subzero|llvmpipe|Mesa OffScreen|Software Rasterizer|Microsoft Basic Render Driver/i.test(d.webglRenderer||wWr);if(antiCdp&&swGl&&(_BSW||mode==="paranoid"||d.webdriver||d.automationGlobalArtifact||(/Chrome\\//.test(_ua)&&typeof window.chrome==="undefined"))){d.softwareWebglHeadless=true;sc+=3;fl|=32768;rs.push("HEADLESS_SOFTWARE_WEBGL");}}catch{}
+    const cNB=cNt(),cleanGeckoFpp=iGk&&cNB,_gPb=(isBrave&&cNB)||cleanGeckoFpp||(isSaf&&cNB);
+    const _v9=cNB&&d.canvas2dRepeatDiff===0&&(isBrave||((iGk||isSaf)&&!d.workerRealmContradiction));
+    const _rF=iGk&&cNB&&!d.workerRealmContradiction&&!d.webglHardwareLie&&!d.domRectSubpixelDrift&&!d.engineCoherenceLie&&d.silentAudioNonZeroSamples===0;
+    d.cdpRuntimeEnable=false;d.probeMs=_mMx(0,_mMn(60_000,_mR(_pN()-t0)));
+    if((!cPo()||d.nativeFunctionTampered)&&(fl&1024)===0){mkT();sc+=4;fl|=1024;rs.push("NATIVE_FUNCTION_TAMPERED");}
+    const out=_oc(null);
+    out.score=sc;out.flags=fl;out.platform=d.platform;out.reasons=rs;out.details=d;out.swGl=swGl;out._gPb=_gPb;out.detPrivFarb=_v9;out._rF=_rF;out._aud=_rawAudBytes;out._isSaf=isSaf;out._iGk=iGk;
     return out;
   }
 
@@ -1524,12 +1522,8 @@ ${openBaseRealmCode}
         }
       } catch {}
     }
-    if (base._aud && base._aud.length === 2048) {
-      try {
-        wa = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg(_xS([27, 15, 30, 38]) + ch + "|"), base._aud))), [0, 32]);
-      } catch {}
-    }
-    if (!base._gPb) {
+if(base._aud&&base._aud.length===2048&&d0.silentAudioNonZeroSamples===0){try{wa=_ra(_sSl,toHex(await sha256Bytes(concatU8(_qg(_xS([27,15,30,38])+ch+"|"),base._aud))),[0,32]);}catch{}}
+if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       let glW = null, glEW = null;
       try {
         const c = _dCE ? _ra(_dCE, document, ["canvas"]) : document.createElement("canvas");

@@ -150,14 +150,23 @@ function compileNaturalLanguage(sentence) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error(`Unsupported URL scheme '${parsed.protocol}': expected http:// or https://`);
     }
+    if (parsed.port !== "" && parsePort(parsed.port, null) === null) {
+      throw new Error(`Invalid target port '${parsed.port}' (expected 1-65535)`);
+    }
     target = parsed.toString().replace(/\/$/, "");
   } else if (bareLocalMatch) {
+    if (parsePort(bareLocalMatch[1], null) === null) {
+      throw new Error(`Invalid target port '${bareLocalMatch[1]}' (expected 1-65535)`);
+    }
     const candidate = `http://${stripTrailingPunct(bareLocalMatch[0], true)}`;
     let parsed;
     try {
       parsed = new URL(candidate);
     } catch {
       throw new Error(`Invalid target URL in prompt: '${bareLocalMatch[0]}'`);
+    }
+    if (parsed.port !== "" && parsePort(parsed.port, null) === null) {
+      throw new Error(`Invalid target port '${parsed.port}' (expected 1-65535)`);
     }
     target = parsed.toString().replace(/\/$/, "");
   }
