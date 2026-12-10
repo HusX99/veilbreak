@@ -54,12 +54,10 @@
     <text class="mono badge-txt" x="841" y="51.5">15 INVARIANTS · ZERO DEPS</text>
   </g>
 
-  <!-- STAGE 01: INCOMING CLIENT -->
+  <!-- INCOMING CLIENT -->
   <g id="vb-col1">
     <rect x="22" y="170" width="154" height="208" rx="11" fill="#101620" stroke="#233044" stroke-width="1.15"/>
-    <rect x="36" y="186" width="24" height="19" rx="5" fill="#0D2436" stroke="#1F4F73" stroke-width="0.9"/>
-    <text class="mono step-num" x="48" y="199">01</text>
-    <text class="sans col-hdr" x="68" y="199.5">CLIENT</text>
+    <text class="sans col-hdr" x="36" y="199.5">CLIENT</text>
     <line x1="36" y1="216" x2="162" y2="216" stroke="#1D2838" stroke-width="1"/>
 
     <text class="sans card-ttl" x="36" y="242">Browser / Agent</text>
@@ -76,12 +74,10 @@
   <line class="edge-acc" x1="176" y1="274" x2="224" y2="274" marker-end="url(#vb-acc-dark)"/>
   <text class="mono-c" x="201" y="262">gate.js</text>
 
-  <!-- STAGE 02: DUAL-STAGE CLIENT ENGINE -->
+  <!-- DUAL-STAGE CLIENT ENGINE -->
   <g id="vb-col2">
     <rect x="230" y="96" width="260" height="356" rx="11" fill="#101620" stroke="#233044" stroke-width="1.15"/>
-    <rect x="244" y="112" width="24" height="19" rx="5" fill="#0D2436" stroke="#1F4F73" stroke-width="0.9"/>
-    <text class="mono step-num" x="256" y="125">02</text>
-    <text class="sans col-hdr" x="276" y="125.5">DUAL-STAGE CLIENT ENGINE</text>
+    <text class="sans col-hdr" x="244" y="125.5">DUAL-STAGE CLIENT ENGINE</text>
     <line x1="244" y1="142" x2="476" y2="142" stroke="#1D2838" stroke-width="1"/>
 
     <!-- Stage 1 Subcard -->
@@ -111,12 +107,10 @@
   <text class="mono-c" x="533" y="261">VB_ATTEST_V2</text>
   <text class="sans muted-c" x="533" y="291">IP/UA + PoW</text>
 
-  <!-- STAGE 03: SERVER VERIFIER GATE -->
+  <!-- SERVER VERIFIER GATE -->
   <g id="vb-col3">
     <rect x="580" y="138" width="180" height="272" rx="11" fill="#102232" stroke="#2B77A3" stroke-width="1.25"/>
-    <rect x="594" y="154" width="24" height="19" rx="5" fill="#0D2436" stroke="#1F4F73" stroke-width="0.9"/>
-    <text class="mono step-num" x="606" y="167">03</text>
-    <text class="sans col-hdr" x="626" y="167.5">SERVER GATE</text>
+    <text class="sans col-hdr" x="594" y="167.5">SERVER GATE</text>
     <line x1="594" y1="184" x2="746" y2="184" stroke="#1D2838" stroke-width="1"/>
 
     <text class="sans card-ttl" x="594" y="208">VeilBreak Verifier</text>

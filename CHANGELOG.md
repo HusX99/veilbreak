@@ -3,11 +3,16 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.3.3] - 2026-12-10
+
+### Changed
+- Removed decorative ordinal numbers from architecture diagrams (`assets/veilbreak-arch-{light,dark}.svg`).
+- Cleaned up `.gitignore` to retain only project build and runtime ignore patterns.
+
 ## [2.3.2] - 2026-12-10
 
 ### Changed
 - Updated packaging and AUR release workflow maintainer metadata to `HusX <95679389+HusX99@users.noreply.github.com>`.
-- Extended `.gitignore` to exclude local agent instructions and offline memory artifacts (`AGENTS.md`, `MEMORY.md`, `.memory/`, `.planning/`, `.visual-qa/`).
 
 ## [2.3.1] - 2026-12-10
 
