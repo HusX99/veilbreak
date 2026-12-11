@@ -146,6 +146,16 @@ flowchart LR
 
 Part of the VibeSlayer suite alongside [VibeSlayer](https://github.com/HusX99/vibe-slayer) (web, AI, 3D, and binary encryption) and [ProxySnare](https://github.com/HusX99/proxysnare) (API anti-repeater shield).
 
+## AI Agent Skill
+
+Install the VeilBreak skill for Claude Code, Cursor, Codex, Copilot, or Antigravity:
+
+```bash
+npx skills add HusX99/veilbreak
+```
+
+[View on skills.sh](https://skills.sh/husx99/veilbreak/veilbreak) &nbsp;&bull;&nbsp; [Skill Source](skills/veilbreak/SKILL.md) &nbsp;&bull;&nbsp; Full ecosystem skill: `npx skills add HusX99/vibe-slayer`
+
 ## Documentation
 
 All 15 browser checks, scoring rules, ban strictness tiers, browser edge cases, and known limits live in `docs/`:

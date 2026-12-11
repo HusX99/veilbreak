@@ -3,6 +3,11 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.3.7] - 2026-12-11
+
+### Added
+- Added standards-compliant `agentskills.io` AI Agent Skill (`skills/veilbreak/SKILL.md`, Apache-2.0 `skills/veilbreak/LICENSE`), concise one-command install section in `README.md` (`npx skills add HusX99/veilbreak` + `skills.sh` registry link), and automated skill & live CLI flag parity contract tests.
+
 ## [2.3.6] - 2026-12-11
 
 ### Changed

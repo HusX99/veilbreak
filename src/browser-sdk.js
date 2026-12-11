@@ -27,9 +27,9 @@ function encodeXorKeyParts(keyBuf) {
 
 const pkgVersion = (() => {
   try {
-    return require("../package.json").version || "2.3.6";
+    return require("../package.json").version || "2.3.7";
   } catch {
-    return "2.3.6";
+    return "2.3.7";
   }
 })();
 

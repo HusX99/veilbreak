@@ -13,7 +13,7 @@ RUN npm run build:release
 
 FROM node:22-alpine AS runtime
 
-ARG VERSION="2.3.6"
+ARG VERSION="2.3.7"
 ARG REVISION=""
 ARG CREATED=""
 
