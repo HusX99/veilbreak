@@ -18,11 +18,11 @@ jobs:
     name: Verify Suite & Strict TypeScript
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -50,8 +50,16 @@ jobs:
           fi
           grep -Eq "^version:[[:space:]]*\"?${VER}\"?$" packaging/nfpm.yaml
 
+      - name: Cache npm downloads for pinned TypeScript checks
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: veilbreak-npm-tsc-${{ runner.os }}-5.9.3-22.20.8
+          restore-keys: |
+            veilbreak-npm-tsc-${{ runner.os }}-
+
       - name: Install pinned TypeScript for strict declaration verification
-        run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
+        run: npm install --prefer-offline --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 
       - name: Run full test suite with mandatory TypeScript consumer checks
         env:
@@ -68,11 +76,11 @@ jobs:
     name: Build Standalone Bundles, npm Tarball, Linux Packages & CycloneDX SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -156,7 +164,7 @@ jobs:
           )
 
       - name: Upload workflow release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: veilbreak-release-bundle
           path: |
@@ -182,15 +190,15 @@ jobs:
         include:
           - distro: Debian 13 (.deb)
             image: debian:13-slim
-            install_cmd: "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y --no-install-recommends /pkg/veilbreak_*.deb"
+            install_cmd: "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq -o Acquire::Languages=none && apt-get install -y -qq --no-install-recommends /pkg/veilbreak_*.deb"
           - distro: Fedora 42 (.rpm)
             image: fedora:42
-            install_cmd: "dnf install -y /pkg/veilbreak-*.rpm"
+            install_cmd: "dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs -q /pkg/veilbreak-*.rpm"
           - distro: Alpine 3.21 (.apk)
             image: alpine:3.21
             install_cmd: "apk add --no-cache --allow-untrusted /pkg/veilbreak_*.apk"
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: veilbreak-release-bundle
           path: dist
@@ -227,7 +235,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -322,6 +330,7 @@ jobs:
           exit-code: "1"
           ignore-unfixed: false
           hide-progress: true
+          cache-dir: "${{ runner.temp }}/trivy-cache"
 
       - name: Scan staged linux/arm64 OCI digest with Trivy BEFORE promoting tags (CRITICAL CVE gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -336,6 +345,9 @@ jobs:
           exit-code: "1"
           ignore-unfixed: false
           hide-progress: true
+          cache-dir: "${{ runner.temp }}/trivy-cache"
+          cache: "false"
+          skip-setup-trivy: "true"
 
       - name: Attest SLSA build provenance for staged OCI index digest BEFORE promoting tags
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
@@ -380,7 +392,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: veilbreak-release-bundle
           path: dist
@@ -439,11 +451,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: veilbreak-release-bundle
           path: dist
@@ -590,11 +602,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: veilbreak-release-bundle
           path: dist
@@ -763,11 +775,11 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 

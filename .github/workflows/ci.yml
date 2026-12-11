@@ -23,11 +23,11 @@ jobs:
         node: ["20", "22"]
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -69,12 +69,22 @@ jobs:
         if: matrix.node != '22'
         run: rm -rf dist
 
-      - name: Install pinned TypeScript for strict declaration checks
-        run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
+      - name: Cache npm downloads for pinned TypeScript checks
+        if: matrix.node == '22'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: veilbreak-npm-tsc-${{ runner.os }}-5.9.3-22.20.8
+          restore-keys: |
+            veilbreak-npm-tsc-${{ runner.os }}-
 
-      - name: Run Node.js test suite (with mandatory TypeScript consumer checks)
+      - name: Install pinned TypeScript for strict declaration checks
+        if: matrix.node == '22'
+        run: npm install --prefer-offline --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
+
+      - name: Run Node.js test suite (with mandatory TypeScript consumer checks on Node 22)
         env:
-          CI_REQUIRE_TSC: "1"
+          CI_REQUIRE_TSC: ${{ matrix.node == '22' && '1' || '' }}
           NODE_VER: ${{ matrix.node }}
         run: |
           CG_ROOT="/sys/fs/cgroup/veilbreak_ci_${NODE_VER}_$$"
@@ -147,11 +157,11 @@ jobs:
     name: Windows (windows-2025, Node 22)
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -185,8 +195,17 @@ jobs:
           '
           Remove-Item -Recurse -Force dist
 
+      - name: Cache npm downloads for pinned TypeScript checks (Windows)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/npm-cache
+          key: veilbreak-npm-tsc-${{ runner.os }}-5.9.3-22.20.8
+          restore-keys: |
+            veilbreak-npm-tsc-${{ runner.os }}-
+
       - name: Install pinned TypeScript for declaration parity checks
-        run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
+        shell: pwsh
+        run: npm install --cache "$env:RUNNER_TEMP\npm-cache" --prefer-offline --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 
       - name: Run core cross-platform VeilBreak tests on Windows
         env:
@@ -198,11 +217,11 @@ jobs:
     name: macOS (macos-15, Node 22)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -224,8 +243,16 @@ jobs:
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           rm -rf dist
 
+      - name: Cache npm downloads for pinned TypeScript checks (macOS)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: veilbreak-npm-tsc-${{ runner.os }}-5.9.3-22.20.8
+          restore-keys: |
+            veilbreak-npm-tsc-${{ runner.os }}-
+
       - name: Install pinned TypeScript for declaration parity checks
-        run: npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
+        run: npm install --prefer-offline --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 
       - name: Run core cross-platform VeilBreak tests on macOS
         env:

@@ -3,6 +3,14 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.3.6] - 2026-12-11
+
+### Changed
+- Updated `Dockerfile` builder stage to `FROM --platform=$BUILDPLATFORM node:22-alpine AS builder` so pure-JS release builds run natively instead of under QEMU ARM64 emulation during multi-arch OCI publishing.
+- Skipped redundant `tsc` subprocess runs on Linux Node 20 CI while keeping full `CI_REQUIRE_TSC=1` enforcement on Linux Node 22, Windows, macOS, and Release, and cached npm downloads (`--prefer-offline`) across TypeScript jobs.
+- Upgraded all GitHub Actions workflows to Node 24 native pinned releases, shared the Trivy DB cache (`skip-setup-trivy` + `cache: "false"` on the second OCI arch scan, preserving `ignore-unfixed: false`), switched CircleCI Ubuntu 24.04 NodeSource verification to native `.asc` APT keyrings without `gnupg`, and trimmed redundant apt/dnf metadata overhead.
+- Added automated CI/CD, Dockerfile, and SemVer lockstep contract regression tests (`test/ci-contracts.test.js`).
+
 ## [2.3.5] - 2026-12-10
 
 ### Changed

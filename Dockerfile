@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
 
 WORKDIR /build
 
@@ -13,7 +13,7 @@ RUN npm run build:release
 
 FROM node:22-alpine AS runtime
 
-ARG VERSION="2.3.5"
+ARG VERSION="2.3.6"
 ARG REVISION=""
 ARG CREATED=""
 
