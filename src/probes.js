@@ -5,12 +5,28 @@ const path = require("node:path");
 const { normalizeMode, resolvePreset } = require("./presets.js");
 
 const AUTOMATION_OR_CLI_UA_RE =
-  /HeadlessChrome|Playwright|Puppeteer|PhantomJS|SlimerJS|curl\/|wget\/|python-requests|python-urllib|python-httpx|aiohttp|go-http-client|httpie|libwww-perl|java\/|okhttp|axios\/|node-fetch|undici|burp|caido|mitmproxy|insomnia|postman|sqlmap|ffuf|nuclei/i;
+  /HeadlessChrome|Playwright|Puppeteer|PhantomJS|SlimerJS|Lightpanda|chromedp|go-rod|nodriver|zendriver|patchright|seleniumbase|drissionpage|botasaurus|pydoll|camoufox|cloakbrowser|botbrowser|headlessx|curl-impersonate|\brquest\/|\bprimp\/|cycletls|\bimpit\/|splash\/|curl\/|wget\/|python-requests|python-urllib|python-httpx|aiohttp|go-http-client|httpie|libwww-perl|java\/|okhttp|axios\/|node-fetch|undici|burp|caido|mitmproxy|insomnia|postman|sqlmap|ffuf|nuclei/i;
 
 const AI_CRAWLER_UA_RE =
-  /firecrawl|mendable|apify|crawlee|browserless|scrapingbee|zenrows|brightdata|oxylabs|stagehand|browser-?use|steel-?browser|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|anthropic-ai|perplexitybot|ccbot|bytespider|diffbot|scrapy|colly|zyte|phantombuster|hyperbrowser|browserbase/i;
+  /firecrawl|mendable|apify|crawlee|browserless|scrapingbee|zenrows|brightdata|oxylabs|stagehand|browser-?use|steel-?browser|crawl4ai|scrapling|skyvern|anchorbrowser|multion|agentql|oai-operator|chatgpt-agent|claude-agent|mistralai-user|cohere-ai|amazonbot|timpibot|youbot|spider-rs|\bkatana\/|feroxbuster|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|anthropic-ai|perplexitybot|ccbot|bytespider|diffbot|scrapy|colly|zyte|phantombuster|hyperbrowser|browserbase/i;
 
-const CRAWLER_HEADER_PREFIXES = ["x-firecrawl-", "x-apify-", "x-browserless-", "x-scrapingbee-"];
+const SEC_CH_UA_AUTOMATION_RE = /HeadlessChrome|Playwright|Puppeteer|Lightpanda/i;
+
+const CRAWLER_HEADER_PREFIXES = [
+  "x-firecrawl-",
+  "x-apify-",
+  "x-browserless-",
+  "x-scrapingbee-",
+  "x-browserbase-",
+  "x-hyperbrowser-",
+  "x-steel-browser-",
+  "x-zenrows-",
+  "x-oxylabs-",
+  "x-brightdata-",
+  "x-zyte-",
+  "x-scrapfly-",
+  "x-crawl4ai-",
+];
 
 const PROXY_LEAK_HEADERS = [
   "proxy-connection",
@@ -21,24 +37,29 @@ const PROXY_LEAK_HEADERS = [
   "x-mitmproxy",
 ];
 
-// Bitmask flags for compact wire telemetry envelope (VB_ATTEST_V2 / VB_HS_V3)
+// Bitmask flags for compact wire telemetry envelope (VB_ATTEST_V2 / VB_HS_V3 / VB_HS_V4)
 const FLAG = Object.freeze({
-  CANVAS2D_NOISE: 1 << 0,            // 1
-  WEBGL_CLEAR_NOISE: 1 << 1,         // 2
-  SILENT_AUDIO_NOISE: 1 << 2,        // 4
-  DOMRECT_POISONING: 1 << 3,         // 8
-  OS_CORE_FONT_LIE: 1 << 4,          // 16
-  WEBGL_HARDWARE_LIE: 1 << 5,        // 32
-  WEBDRIVER_FLAG: 1 << 6,            // 64
-  CDP_RUNTIME_ENABLE: 1 << 7,        // 128
-  AUTOMATION_GLOBAL: 1 << 8,         // 256
-  WEBDRIVER_GETTER_SPOOF: 1 << 9,    // 512
-  NATIVE_FN_TAMPERED: 1 << 10,       // 1024
-  WORKER_CONTRADICTION: 1 << 11,     // 2048
-  VIEWPORT_IMPOSSIBILITY: 1 << 12,   // 4096
-  ENGINE_COHERENCE_LIE: 1 << 13,     // 8192
-  SYNTHETIC_INTERACTION: 1 << 14,    // 16384
-  CDP_SOFT_RENDERER: 1 << 15,        // 32768
+  CANVAS2D_NOISE: 1 << 0,                // 1
+  WEBGL_CLEAR_NOISE: 1 << 1,             // 2
+  SILENT_AUDIO_NOISE: 1 << 2,            // 4
+  DOMRECT_POISONING: 1 << 3,             // 8
+  OS_CORE_FONT_LIE: 1 << 4,              // 16
+  WEBGL_HARDWARE_LIE: 1 << 5,            // 32
+  WEBDRIVER_FLAG: 1 << 6,                // 64
+  CDP_RUNTIME_ENABLE: 1 << 7,            // 128
+  AUTOMATION_GLOBAL: 1 << 8,             // 256
+  WEBDRIVER_GETTER_SPOOF: 1 << 9,        // 512
+  NATIVE_FN_TAMPERED: 1 << 10,           // 1024
+  WORKER_CONTRADICTION: 1 << 11,         // 2048
+  VIEWPORT_IMPOSSIBILITY: 1 << 12,       // 4096
+  ENGINE_COHERENCE_LIE: 1 << 13,         // 8192
+  SYNTHETIC_INTERACTION: 1 << 14,        // 16384
+  CDP_SOFT_RENDERER: 1 << 15,            // 32768
+  ENGINE_IDENTITY_CONTRADICTION: 1 << 16, // 65536
+  UA_DATA_LIE: 1 << 17,                  // 131072
+  MEDIA_GEOMETRY_CONTRADICTION: 1 << 18, // 262144
+  RUNTIME_INJECTION_LEAK: 1 << 19,       // 524288
+  HARDWARE_SPEC_LIE: 1 << 20,            // 1048576
 });
 
 const FLAG_REASON_MAP = Object.freeze([
@@ -58,10 +79,15 @@ const FLAG_REASON_MAP = Object.freeze([
   [FLAG.ENGINE_COHERENCE_LIE, "ENGINE_COHERENCE_LIE"],
   [FLAG.SYNTHETIC_INTERACTION, "SYNTHETIC_INTERACTION"],
   [FLAG.CDP_SOFT_RENDERER, "HEADLESS_SOFTWARE_WEBGL"],
+  [FLAG.ENGINE_IDENTITY_CONTRADICTION, "ENGINE_IDENTITY_CONTRADICTION"],
+  [FLAG.UA_DATA_LIE, "UA_DATA_LIE"],
+  [FLAG.MEDIA_GEOMETRY_CONTRADICTION, "MEDIA_GEOMETRY_CONTRADICTION"],
+  [FLAG.RUNTIME_INJECTION_LEAK, "RUNTIME_INJECTION_LEAK"],
+  [FLAG.HARDWARE_SPEC_LIE, "HARDWARE_SPEC_LIE"],
 ]);
 
-const DEFINED_FLAG_MASK = 0xffff;
-const FLAG_MIN_WEIGHTS = Object.freeze([2, 2, 2, 2, 2, 2, 4, 1, 4, 4, 4, 4, 2, 2, 4, 3]);
+const DEFINED_FLAG_MASK = 0x1fffff;
+const FLAG_MIN_WEIGHTS = Object.freeze([2, 2, 2, 2, 2, 2, 4, 1, 4, 4, 4, 4, 2, 2, 4, 3, 4, 4, 2, 4, 2]);
 
 function minScoreForFlags(bits, cdpWeight = null) {
   let minScore = 0;
@@ -292,7 +318,7 @@ function isAutomationOrCliUa(headers) {
   const ua = getHeader(headers, "user-agent").trim();
   const ch = getHeader(headers, "sec-ch-ua");
   if (!ua) return true;
-  return AUTOMATION_OR_CLI_UA_RE.test(ua) || /HeadlessChrome/i.test(ch);
+  return AUTOMATION_OR_CLI_UA_RE.test(ua) || SEC_CH_UA_AUTOMATION_RE.test(ch);
 }
 
 /**
@@ -326,7 +352,7 @@ function checkUnprotectedCrawlerOrCli(headers, blockAiCrawlers = true) {
     Boolean(blockAiCrawlers) &&
     (hasCrawlerPrefix || AI_CRAWLER_UA_RE.test(uaTrim) || AI_CRAWLER_UA_RE.test(secChUa));
   if (crawlerHit) return { crawlerHit: true, cliHit: false };
-  const cliHit = !uaTrim || AUTOMATION_OR_CLI_UA_RE.test(uaTrim) || /HeadlessChrome/i.test(secChUa);
+  const cliHit = !uaTrim || AUTOMATION_OR_CLI_UA_RE.test(uaTrim) || SEC_CH_UA_AUTOMATION_RE.test(secChUa);
   return { crawlerHit: false, cliHit };
 }
 
@@ -636,8 +662,9 @@ function isProtectedPath(rawUrl, protectedPaths, preNormalized = false, preClean
 }
 
 /**
- * Stage 1: Evaluates all 15 physics, graphics, audio, cross-realm, prototype,
- * geometry, active CDP, and engine-coherence invariants.
+ * Stage 1: Evaluates all 20 physics, graphics, audio, cross-realm, prototype,
+ * geometry, active CDP, engine-identity, Client Hints, runtime-injection,
+ * and hardware-spec invariants.
  */
 function evaluateTelemetry(telemetry = {}, { mode = "strict", antiCdp = true, allowDevTools } = {}) {
   const preset = resolvePreset(mode, { antiCdp, allowDevTools });
@@ -738,6 +765,36 @@ function evaluateTelemetry(telemetry = {}, { mode = "strict", antiCdp = true, al
     reasons.push("ENGINE_COHERENCE_LIE");
   }
 
+  if (telemetry.engineIdentityContradiction) {
+    score += 4;
+    flags |= FLAG.ENGINE_IDENTITY_CONTRADICTION;
+    reasons.push("ENGINE_IDENTITY_CONTRADICTION");
+  }
+
+  if (telemetry.uaDataLie) {
+    score += 4;
+    flags |= FLAG.UA_DATA_LIE;
+    reasons.push("UA_DATA_LIE");
+  }
+
+  if (telemetry.mediaGeometryContradiction) {
+    score += 2;
+    flags |= FLAG.MEDIA_GEOMETRY_CONTRADICTION;
+    reasons.push("MEDIA_GEOMETRY_CONTRADICTION");
+  }
+
+  if (preset.antiCdp && telemetry.runtimeInjectionLeak) {
+    score += 4;
+    flags |= FLAG.RUNTIME_INJECTION_LEAK;
+    reasons.push("RUNTIME_INJECTION_LEAK");
+  }
+
+  if (telemetry.hardwareSpecLie) {
+    score += 2;
+    flags |= FLAG.HARDWARE_SPEC_LIE;
+    reasons.push("HARDWARE_SPEC_LIE");
+  }
+
   if (telemetry.interaction && typeof telemetry.interaction === "object") {
     const ik = evaluateInteraction(telemetry.interaction, { mode: m });
     if (ik.score > 0) {
@@ -748,10 +805,12 @@ function evaluateTelemetry(telemetry = {}, { mode = "strict", antiCdp = true, al
   }
 
   const cdpActive = Boolean(
-    telemetry.cdpRuntimeEnable ||
-      telemetry.automationGlobalArtifact ||
-      telemetry.webdriver ||
-      telemetry.freshIframeWebdriver
+    preset.antiCdp &&
+      (telemetry.cdpRuntimeEnable ||
+        telemetry.automationGlobalArtifact ||
+        telemetry.runtimeInjectionLeak ||
+        telemetry.webdriver ||
+        telemetry.freshIframeWebdriver)
   );
   const blocked = m !== "monitor" && score >= threshold;
   return {
@@ -794,6 +853,9 @@ function evaluateInteraction(interaction = {}, { mode = "strict" } = {}) {
       if (moves <= 3 && dwellMs > 0 && dwellMs < 12 && hitCenter) {
         score += 4;
         reasons.push("TELEPORT_CLICK_PHYSICS");
+      } else if (Boolean(interaction.linearTrajectory) && hitCenter) {
+        score += 4;
+        reasons.push("LINEAR_ROBOTIC_TRAJECTORY");
       }
     }
   }
@@ -873,6 +935,60 @@ function hasMethodOverrideConflict(lookup, expectedMethod) {
   return false;
 }
 
+function parseUaOs(ua) {
+  const uaIos = /iPhone|iPad|iPod/i.test(ua);
+  const uaAnd = /Android/i.test(ua);
+  const uaLinux = ua.includes("Linux") && !uaAnd;
+  const uaWin = ua.includes("Windows NT");
+  const uaMac = ua.includes("Macintosh");
+  return { uaLinux, uaWin, uaMac, uaIos, uaAnd };
+}
+
+function hasOsHeaderContradiction(os, secChPlat) {
+  if (!secChPlat) return false;
+  return Boolean(
+    (os.uaLinux && (secChPlat === "windows" || secChPlat === "macos" || secChPlat === "ios")) ||
+      (os.uaWin && (secChPlat === "linux" || secChPlat === "macos" || secChPlat === "android" || secChPlat === "ios")) ||
+      (os.uaMac && (secChPlat === "windows" || secChPlat === "linux" || secChPlat === "android" || secChPlat === "ios")) ||
+      (os.uaIos && (secChPlat === "windows" || secChPlat === "linux" || secChPlat === "macos" || secChPlat === "android")) ||
+      (os.uaAnd && (secChPlat === "windows" || secChPlat === "linux" || secChPlat === "macos" || secChPlat === "ios"))
+  );
+}
+
+function checkSecChUaAnomalies(ua, secChUa, reasons) {
+  let pts = 0;
+  const chromeMatch = /Chrome\/(\d+)/i.exec(ua);
+  if (chromeMatch) {
+    const uaMajor = Number(chromeMatch[1]);
+    if (uaMajor >= 115 && secChUa.includes('" Not A;Brand";v="99"')) {
+      reasons.push("SEC_CH_UA_GREASE_LIE");
+      pts += 2;
+    }
+    const chVer = /"(?:Chromium|Google Chrome)";v="(\d+)"/i.exec(secChUa);
+    if (chVer && Math.abs(uaMajor - Number(chVer[1])) >= 2) {
+      reasons.push("SEC_CH_UA_VERSION_LIE");
+      pts += 2;
+    }
+  }
+  return { pts, chromeMatch };
+}
+
+function hasOsPlatformContradiction(os, secChPlat, p) {
+  if (!p) return false;
+  const chLinux = secChPlat === "linux";
+  const chWin = secChPlat === "windows";
+  const chMac = secChPlat === "macos";
+  const chAnd = secChPlat === "android";
+  const chIos = secChPlat === "ios";
+  return Boolean(
+    ((os.uaLinux || chLinux) && (p.startsWith("Win") || p === "MacIntel" || p === "iPhone" || p === "iPad")) ||
+      ((os.uaWin || chWin) && (p.startsWith("Linux") || p === "MacIntel" || p === "iPhone" || p === "iPad")) ||
+      ((os.uaMac || chMac) && (p.startsWith("Win") || p.startsWith("Linux"))) ||
+      ((os.uaIos || chIos) && (p.startsWith("Win") || p.startsWith("Linux"))) ||
+      ((os.uaAnd || chAnd) && (p.startsWith("Win") || p === "MacIntel" || p === "iPhone" || p === "iPad"))
+  );
+}
+
 function evaluateRequestHeaders(
   headers,
   {
@@ -889,8 +1005,8 @@ function evaluateRequestHeaders(
 
   if (headersPrevalidated) {
     // Fast path when unified ProxySnare's validateHandshakeClientHeaders already verified
-    // CL+TE, method overrides, proxy leaks, AI crawlers, CLI UAs, OS contradiction, and Fetch Metadata:
-    // only check SEC_CH_UA_GREASE_LIE and extract UA OS flags via case-insensitive lookup!
+    // CL+TE, method overrides, proxy leaks, AI crawlers, CLI UAs, desktop OS contradiction, and Fetch Metadata:
+    // still check SEC_CH_UA anomalies, iOS/Android OS header contradictions, and extract UA OS flags!
     let ua = "";
     let secChUa = "";
     let secChPlatRaw = "";
@@ -913,21 +1029,19 @@ function evaluateRequestHeaders(
       }
     }
     const secChPlat = secChPlatRaw.replace(/"/g, "").trim().toLowerCase();
-    const uaLinux = ua.includes("Linux") && !ua.includes("Android");
-    const uaWin = ua.includes("Windows NT");
-    const uaMac = ua.includes("Macintosh");
-    const chromeMatch = /Chrome\/(\d+)/i.exec(ua);
-    if (chromeMatch && Number(chromeMatch[1]) >= 115 && secChUa.includes('" Not A;Brand";v="99"')) {
-      reasons.push("SEC_CH_UA_GREASE_LIE");
-      score += 2;
+    const os = parseUaOs(ua);
+    if (hasOsHeaderContradiction(os, secChPlat)) {
+      reasons.push("OS_HEADER_CONTRADICTION");
+      score += 4;
     }
-    return { reasons, score, uaLinux, uaWin, uaMac, secChPlat };
+    score += checkSecChUaAnomalies(ua, secChUa, reasons).pts;
+    return { reasons, score, ...os, secChPlat };
   }
 
   if (skipHeaderChecks) {
     // True single-pass O(H) zero-map fast path for unified ProxySnare handshakes:
     // skip checks already enforced by ProxySnare (UA/crawler/proxy-leak/Fetch-Metadata)
-    // while still enforcing CL_TE_SMUGGLING, METHOD_OVERRIDE_DENIED, OS_HEADER_CONTRADICTION, and SEC_CH_UA_GREASE_LIE!
+    // while still enforcing CL_TE_SMUGGLING, METHOD_OVERRIDE_DENIED, OS_HEADER_CONTRADICTION, and SEC_CH_UA anomalies!
     let ua = "";
     let secChUa = "";
     let secChPlatRaw = "";
@@ -969,9 +1083,7 @@ function evaluateRequestHeaders(
       }
     }
     const secChPlat = secChPlatRaw.replace(/"/g, "").trim().toLowerCase();
-    const uaLinux = ua.includes("Linux") && !ua.includes("Android");
-    const uaWin = ua.includes("Windows NT");
-    const uaMac = ua.includes("Macintosh");
+    const os = parseUaOs(ua);
     if (cl && te) {
       reasons.push("CL_TE_SMUGGLING");
       score += 10;
@@ -991,30 +1103,18 @@ function evaluateRequestHeaders(
         score += 6;
       }
     }
-    if (secChPlat) {
-      if (
-        (uaLinux && (secChPlat === "windows" || secChPlat === "macos")) ||
-        (uaWin && (secChPlat === "linux" || secChPlat === "macos")) ||
-        (uaMac && (secChPlat === "windows" || secChPlat === "linux"))
-      ) {
-        reasons.push("OS_HEADER_CONTRADICTION");
-        score += 4;
-      }
+    if (hasOsHeaderContradiction(os, secChPlat)) {
+      reasons.push("OS_HEADER_CONTRADICTION");
+      score += 4;
     }
-    const chromeMatch = /Chrome\/(\d+)/i.exec(ua);
-    if (chromeMatch && Number(chromeMatch[1]) >= 115 && secChUa.includes('" Not A;Brand";v="99"')) {
-      reasons.push("SEC_CH_UA_GREASE_LIE");
-      score += 2;
-    }
-    return { reasons, score, uaLinux, uaWin, uaMac, secChPlat };
+    score += checkSecChUaAnomalies(ua, secChUa, reasons).pts;
+    return { reasons, score, ...os, secChPlat };
   }
 
   const info = normalizeHeaderInfo(headers);
   const h = info.map;
   const ua = h["user-agent"] || "";
-  const uaLinux = ua.includes("Linux") && !ua.includes("Android");
-  const uaWin = ua.includes("Windows NT");
-  const uaMac = ua.includes("Macintosh");
+  const os = parseUaOs(ua);
   const uaTrim = ua.trim();
   const secChUa = h["sec-ch-ua"] || "";
   const secChPlat = (h["sec-ch-ua-platform"] || "").replace(/"/g, "").trim().toLowerCase();
@@ -1039,7 +1139,7 @@ function evaluateRequestHeaders(
     reasons.push("AI_CRAWLER_OR_SCRAPER_DENIED");
     score += 6;
   }
-  const isCli = !uaTrim || AUTOMATION_OR_CLI_UA_RE.test(uaTrim) || /HeadlessChrome/i.test(secChUa);
+  const isCli = !uaTrim || AUTOMATION_OR_CLI_UA_RE.test(uaTrim) || SEC_CH_UA_AUTOMATION_RE.test(secChUa);
   if (enforcing && isCli) {
     reasons.push("AUTOMATION_UA_DENIED");
     score += 6;
@@ -1048,7 +1148,8 @@ function evaluateRequestHeaders(
     reasons.push("CROSS_SITE_REQUEST_DENIED");
     score += 6;
   }
-  const chromeMatch = /Chrome\/(\d+)/i.exec(ua);
+  const chCheck = checkSecChUaAnomalies(ua, secChUa, reasons);
+  const chromeMatch = chCheck.chromeMatch;
   const claimsModern =
     !isCli &&
     ((chromeMatch && Number(chromeMatch[1]) >= 80) ||
@@ -1059,21 +1160,12 @@ function evaluateRequestHeaders(
       score += 4;
     }
   }
-  if (secChPlat) {
-    if (
-      (uaLinux && (secChPlat === "windows" || secChPlat === "macos")) ||
-      (uaWin && (secChPlat === "linux" || secChPlat === "macos")) ||
-      (uaMac && (secChPlat === "windows" || secChPlat === "linux"))
-    ) {
-      reasons.push("OS_HEADER_CONTRADICTION");
-      score += 4;
-    }
+  if (hasOsHeaderContradiction(os, secChPlat)) {
+    reasons.push("OS_HEADER_CONTRADICTION");
+    score += 4;
   }
-  if (chromeMatch && Number(chromeMatch[1]) >= 115 && secChUa.includes('" Not A;Brand";v="99"')) {
-    reasons.push("SEC_CH_UA_GREASE_LIE");
-    score += 2;
-  }
-  return { reasons, score, uaLinux, uaWin, uaMac, secChPlat };
+  score += chCheck.pts;
+  return { reasons, score, ...os, secChPlat };
 }
 
 function verifyAttestation({
@@ -1112,7 +1204,7 @@ function verifyAttestation({
     });
   const reasons = _precomputedHdrEval ? hdrEval.reasons.slice() : hdrEval.reasons;
   let score = hdrEval.score;
-  const { uaLinux, uaWin, uaMac, secChPlat = "" } = hdrEval;
+  const { uaLinux, uaWin, uaMac, uaIos = false, uaAnd = false, secChPlat = "" } = hdrEval;
 
   // Parse & strictly validate VB_ATTEST_V2 telemetry envelope
   let attObj = attest;
@@ -1226,15 +1318,11 @@ function verifyAttestation({
       if (s >= threshold) {
         reasons.push("BROWSER_INVARIANTS_FAILED");
       }
-      if (
-        (uaLinux && (p.startsWith("Win") || p === "MacIntel")) ||
-        (uaWin && (p.startsWith("Linux") || p === "MacIntel")) ||
-        (uaMac && (p.startsWith("Win") || p.startsWith("Linux")))
-      ) {
+      if (hasOsPlatformContradiction({ uaLinux, uaWin, uaMac, uaIos, uaAnd }, secChPlat, p)) {
         reasons.push("OS_PLATFORM_CONTRADICTION");
         score += 4;
       }
-      if ((uaLinux || uaWin || uaMac) && !p && (m === "strict" || m === "paranoid")) {
+      if ((uaLinux || uaWin || uaMac || uaAnd) && !p && (m === "strict" || m === "paranoid")) {
         reasons.push("OS_PLATFORM_CONTRADICTION");
         score += 4;
       }
@@ -1366,7 +1454,7 @@ function verifyHandshakeProof({
   });
   const reasons = hdrEval.reasons;
   let score = hdrEval.score;
-  const { uaLinux, uaWin, uaMac, secChPlat = "" } = hdrEval;
+  const { uaLinux, uaWin, uaMac, uaIos = false, uaAnd = false, secChPlat = "" } = hdrEval;
   const attestKey = normalizeAttestKey(attestSecret);
 
   let cdpActive = false;
@@ -1452,7 +1540,7 @@ function verifyHandshakeProof({
           score += 6;
         }
       }
-      const autoCdpFlags = (f & (FLAG.WEBDRIVER_FLAG | FLAG.AUTOMATION_GLOBAL)) !== 0;
+      const autoCdpFlags = (f & (FLAG.WEBDRIVER_FLAG | FLAG.AUTOMATION_GLOBAL | FLAG.RUNTIME_INJECTION_LEAK)) !== 0;
       const runtimeCdpFlag = (f & FLAG.CDP_RUNTIME_ENABLE) !== 0;
       cdpActive = cdp === 1 || autoCdpFlags || runtimeCdpFlag;
       score += s;
@@ -1468,15 +1556,13 @@ function verifyHandshakeProof({
       const chLinux = secChPlat === "linux";
       const chWin = secChPlat === "windows";
       const chMac = secChPlat === "macos";
-      if (
-        ((uaLinux || chLinux) && (p.startsWith("Win") || p === "MacIntel")) ||
-        ((uaWin || chWin) && (p.startsWith("Linux") || p === "MacIntel")) ||
-        ((uaMac || chMac) && (p.startsWith("Win") || p.startsWith("Linux")))
-      ) {
+      const chIos = secChPlat === "ios";
+      const chAnd = secChPlat === "android";
+      if (hasOsPlatformContradiction({ uaLinux, uaWin, uaMac, uaIos, uaAnd }, secChPlat, p)) {
         reasons.push("OS_PLATFORM_CONTRADICTION");
         score += 4;
       }
-      if ((uaLinux || uaWin || uaMac) && !p && (m === "strict" || m === "paranoid")) {
+      if ((uaLinux || uaWin || uaMac || uaAnd) && !p && (m === "strict" || m === "paranoid")) {
         reasons.push("OS_PLATFORM_CONTRADICTION");
         score += 4;
       }
@@ -1484,7 +1570,11 @@ function verifyHandshakeProof({
       if (wr) {
         const gpuOsLie =
           ((uaWin || chWin) && /Intel Iris OpenGL Engine|Apple GPU|Apple M\d/i.test(wr)) ||
-          ((uaLinux || uaMac || chLinux || chMac) && /Direct3D11|D3D11|Direct3D9/i.test(wr));
+          ((uaLinux || uaMac || chLinux || chMac) && /Direct3D11|D3D11|Direct3D9/i.test(wr)) ||
+          ((uaIos || chIos || uaAnd || chAnd) &&
+            /(?:NVIDIA\s+(?:GeForce|RTX|GTX|Quadro|Tesla|TITAN)|GeForce|RTX\s*\d|GTX\s*\d|Direct3D11|D3D11|Direct3D9|Radeon\s+RX)/i.test(wr)) ||
+          ((uaIos || chIos) && /Adreno|Mali-|Intel\(R\)|Mesa|llvmpipe|SwiftShader/i.test(wr)) ||
+          ((uaAnd || chAnd) && /Apple GPU|Apple M\d/i.test(wr));
         if (gpuOsLie) {
           reasons.push("WEBGL_HARDWARE_COHERENCE_LIE");
           score += 4;
@@ -1520,7 +1610,10 @@ function verifyHandshakeProof({
     reasons.includes("CDP_ACTIVE_DENIED") ||
     (Boolean(blockSoftwareWebgl || m === "paranoid") && reasons.includes("HEADLESS_SOFTWARE_WEBGL")) ||
     ((m === "strict" || m === "paranoid") &&
-      (reasons.includes("NATIVE_FUNCTION_TAMPERED") || reasons.includes("WORKER_REALM_CONTRADICTION")));
+      (reasons.includes("NATIVE_FUNCTION_TAMPERED") ||
+        reasons.includes("WORKER_REALM_CONTRADICTION") ||
+        reasons.includes("ENGINE_IDENTITY_CONTRADICTION") ||
+        reasons.includes("RUNTIME_INJECTION_LEAK")));
   const blocked = m !== "monitor" && (score >= threshold || hardFail);
   return {
     ok: !blocked,
@@ -1536,6 +1629,7 @@ function verifyHandshakeProof({
 module.exports = {
   PROXY_LEAK_HEADERS,
   FLAG,
+  DEFINED_FLAG_MASK,
   decodeFlags,
   normalizeMode,
   resolvePreset,

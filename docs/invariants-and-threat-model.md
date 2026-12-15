@@ -2,7 +2,7 @@
 
 [Back to README](../README.md) | [Beginner's Guide](./getting-started-beginners.md) | [Packaging Guide](./PACKAGING.md)
 
-VeilBreak runs **15 browser consistency checks** (Stage 1) plus **click behavior checks** (Stage 2), tied to short-lived single-use server tickets (`VB_ATTEST_V2`), or bound directly into ProxySnare's handshake (`VB_HS_V3`, or keyed `VB_HS_V4` in stealth mode).
+VeilBreak runs **20 browser consistency checks** (passive + active CDP) plus **click behavior checks**, tied to short-lived single-use server tickets (`VB_ATTEST_V2`), or bound directly into ProxySnare's handshake (`VB_HS_V3`, or keyed `VB_HS_V4` in stealth mode).
 
 ## 1. Mode presets and HTTP status codes
 
@@ -36,33 +36,39 @@ CLI override flags: `--hardness`, `--ban-file <path>`, `--ban-schedule 15m,2h,24
 
 In Node.js/Express middleware, pass `hardness: "hardened"` and `trialRateLimit: { persistPath: "/var/lib/veilbreak/bans.json" }` (saves bans atomically with `0600` permissions).
 
-## 3. Stage 1: The 15 passive and active-CDP checks
+## 3. Passive and active-CDP browser consistency checks (20 invariants)
 
-| # | Code | Weight | What it checks | Main targets |
-| :-: | :--- | :-: | :--- | :--- |
-| 1 | `WEBDRIVER_FLAG` | +4 | `navigator.webdriver` is `true` in main window or fresh iframe | Playwright, Selenium, Puppeteer |
-| 2 | `AUTOMATION_GLOBAL_ARTIFACT` | +4 | Known automation globals (`$cdc_*`, `__playwright*`, `__puppeteer*`, `domAutomation*`) | SeleniumBase UC, Chromedriver, Playwright |
-| 3 | `CDP_RUNTIME_ENABLE` | +1 / +4 / +6 | Active Chrome DevTools Protocol (`Runtime.enable`) via native `console.debug` check (Sentry/Datadog safe) | Active CDP scrapers |
-| 4 | `WEBDRIVER_GETTER_SPOOFED` | +4 | Tampered `navigator.webdriver` property or non-native getter | `playwright-stealth`, JS spoofers |
-| 5 | `NATIVE_FUNCTION_TAMPERED` | +4 | Core browser functions fail native-code check against an isolated iframe | `playwright-stealth`, JS wrappers |
-| 6 | `WORKER_REALM_CONTRADICTION` | +4 | Web Worker reports different OS, CPU count, UA, GPU family, or `webdriver` than main tab | `puppeteer-extra-plugin-stealth` |
-| 7 | `CANVAS2D_SYNTHETIC_NOISE` / `NON_DETERMINISTIC` | +2 / +4 | Solid `#808080` Canvas fill adds synthetic noise or changes between renders (Firefox privacy protections, Safari tracking protection, and Brave Shields exempted) | CloakBrowser, Camoufox, noise forks |
-| 8 | `WEBGL_CLEAR_SYNTHETIC_NOISE` | +2 | Solid WebGL clear readback adds synthetic noise (clean privacy browsers exempted) | CloakBrowser, WebGL-noise forks |
-| 9 | `WEBGL_HARDWARE_COHERENCE_LIE` | +2 | Impossible GPU/OS/extension combinations (for example D3D11 on claimed Linux or fake RTX missing extensions) | Camoufox, CloakBrowser, stealth plugins |
-| 10 | `SILENT_AUDIO_SYNTHETIC_NOISE` | +2 | Silent `OfflineAudioContext` outputs non-zero audio samples | CloakBrowser, audio-noise forks |
-| 11 | `DOMRECT_SUBPIXEL_POISONING` | +2 | Fixed integer box shifts by fractional pixels at whole-number display scaling (`devicePixelRatio`); zoom and Safari safe | CloakBrowser, DOMRect spoofers |
-| 12 | `OS_CORE_FONT_LIE` | +2 | Claims desktop Windows or macOS with zero core system fonts (Firefox custom-font & privacy mode safe) | CloakBrowser, cross-OS spoofers |
-| 13 | `VIEWPORT_GEOMETRY_IMPOSSIBILITY` | +2 | Default automation viewport (`1280x720` / `800x600`) with zero window borders or toolbars (Wayland, PWA, F11 safe) | Patchright, Rebrowser, Playwright |
-| 14 | `ENGINE_COHERENCE_LIE` | +2 | `Notification.permission` contradicts `permissions.query` | Broken permission spoofers |
-| 15 | `HEADLESS_SOFTWARE_WEBGL` | +3 | Software WebGL (`SwiftShader`/`llvmpipe`) combined with automation or CDP signals | Firecrawl, Browserless, Docker headless |
+| Code | Weight | What it checks | Main targets |
+| :--- | :-: | :--- | :--- |
+| `WEBDRIVER_FLAG` | +4 | `navigator.webdriver` is `true` in main window or fresh iframe | Playwright, Selenium, Puppeteer |
+| `AUTOMATION_GLOBAL_ARTIFACT` | +4 | Known automation globals (`$cdc_*`, `$wdc_*`, hex-patched ChromeDriver, `__playwright*`, `__puppeteer*`, `domAutomation*`) | SeleniumBase UC, Chromedriver, Playwright |
+| `CDP_RUNTIME_ENABLE` | +1 / +4 / +6 | Active Chrome DevTools Protocol (`Runtime.enable`) via native `console.debug` + Worker probe (Sentry/Datadog safe) | Active CDP scrapers |
+| `WEBDRIVER_GETTER_SPOOFED` | +4 | Tampered `navigator.webdriver` property or non-native getter | `playwright-stealth`, JS spoofers |
+| `NATIVE_FUNCTION_TAMPERED` | +4 | Core browser functions (`Math.sqrt`, `RegExp[Symbol.split]`, `matchMedia`, `CSS.supports`, `SubtleCrypto`, `SVGPathElement`) fail native-code check against an isolated iframe | `playwright-stealth`, JS wrappers |
+| `WORKER_REALM_CONTRADICTION` | +4 | Web Worker reports different OS, CPU count, `deviceMemory`, primary language, IANA timezone, `userAgentData.platform`, JS engine stack format, UA, GPU family, or `webdriver` than main tab (Android Desktop-Site & iPadOS Desktop-Mode safe) | `puppeteer-extra-plugin-stealth`, Camoufox, anti-detect profiles |
+| `CANVAS2D_SYNTHETIC_NOISE` / `NON_DETERMINISTIC` | +2 / +4 | Solid `#808080` Canvas fill adds synthetic noise or changes between renders (Firefox privacy protections, Safari tracking protection, and Brave Shields exempted) | CloakBrowser, Camoufox, noise forks |
+| `WEBGL_CLEAR_SYNTHETIC_NOISE` | +2 | Solid WebGL clear readback adds synthetic noise (clean privacy browsers exempted) | CloakBrowser, WebGL-noise forks |
+| `WEBGL_HARDWARE_COHERENCE_LIE` | +2 | Impossible GPU/OS/extension combinations (for example D3D11 on claimed Linux or fake RTX missing extensions) | Camoufox, CloakBrowser, stealth plugins |
+| `SILENT_AUDIO_SYNTHETIC_NOISE` | +2 | Silent `OfflineAudioContext` outputs non-zero audio samples | CloakBrowser, audio-noise forks |
+| `DOMRECT_SUBPIXEL_POISONING` | +2 | Fixed integer box shifts by fractional pixels at whole-number display scaling (`devicePixelRatio`); zoom and Safari safe | CloakBrowser, DOMRect spoofers |
+| `OS_CORE_FONT_LIE` | +2 | Claims desktop Windows or macOS with zero core system fonts (Firefox custom-font & privacy mode safe) | CloakBrowser, cross-OS spoofers |
+| `VIEWPORT_GEOMETRY_IMPOSSIBILITY` | +2 | Default automation viewport (`1280x720` / `800x600`) with zero window borders or toolbars (Wayland, PWA, F11 safe) | Patchright, Rebrowser, Playwright |
+| `ENGINE_COHERENCE_LIE` | +2 | `Notification.permission` contradicts `permissions.query` | Broken permission spoofers |
+| `HEADLESS_SOFTWARE_WEBGL` | +3 | Software WebGL (`SwiftShader`/`llvmpipe`) combined with automation or CDP signals | Firecrawl, Browserless, Docker headless |
+| `ENGINE_IDENTITY_CONTRADICTION` | +4 | Claimed Blink/Gecko/WebKit UA contradicts real CSS engine support (`-webkit-app-region`, `-moz-appearance`), `eval` native formatting, `Error.stack` dialect, `mozInnerScreenX`/`oscpu`, or SVG cubic Bezier geometry | Lightpanda, Linkedom, Happy-DOM, Blink-spoofing-iOS/Firefox, Camoufox-spoofing-Chrome |
+| `UA_DATA_LIE` | +4 | `navigator.userAgentData` exposes automation brands, outdated GREASE, >=2 major version drift from UA, main-vs-iframe platform/mobile tampering, or impossible OS/mobile contradictions (unfolded Android foldables & `; wv` WebViews safe) | Patchright, CloakBrowser, Rebrowser, anti-detect spoofing |
+| `MEDIA_GEOMETRY_CONTRADICTION` | +2 | CSS `matchMedia` viewport width, `dppx` resolution, or desktop-only fine-pointer/hover media queries contradict JS window geometry or claimed touch smartphone UA (zoom, DeX, Firefox desktop-override safe) | Camoufox, Playwright mobile emulation, CDP viewport spoofers |
+| `RUNTIME_INJECTION_LEAK` | +4 | Driverless/AI-agent or stealth runtime globals/attributes (`__camoufox`, `__lightpanda`, `__patchright`, `__rebrowser`, `__pwInitScripts`, `__stagehand`, `browserUse`, `selenium`, `webdriver` DOM attrs) | Lightpanda, Camoufox, Patchright, Rebrowser, Stagehand, Browser-Use, Nodriver |
+| `HARDWARE_SPEC_LIE` | +2 | Impossible `deviceMemory` buckets, out-of-range `hardwareConcurrency`, UTC `Intl` timezone with non-zero `getTimezoneOffset()`, or cross-vendor/cross-OS WebGL GPU contradictions (Windows ARM Adreno, Intel Mac NVIDIA, Android Shield Tegra safe) | Anti-detect browsers, GPU/TZ/hardware spoofers |
 
-## 4. Stage 2: Click behavior checks
+## 4. Click behavior checks
 
 When a user clicks a control before calling a protected API, VeilBreak checks basic click physics (reset per click):
 
 - `UNTRUSTED_SYNTHETIC_CLICK` (`+6`): `event.isTrusted === false` (catches synthetic DOM clicks, Nodriver, SeleniumBase UC).
 - `TELEPORT_CLICK_PHYSICS` (`+4`): Instant mouse click (`pointerMoves <= 3`, `dwellMs < 12 ms`, exact center hit `< 0.75 px`).
 - `ZERO_TRAJECTORY_INSTANT_CLICK` (`+4`): `pointerMoves === 0` with `0 < dwellMs < 8 ms`.
+- `LINEAR_ROBOTIC_TRAJECTORY` (`+4`): Trusted mouse click preceded by a multi-point (`>= 8` points, `>= 80 px` span) mathematically collinear (`< 0.35 px` max perpendicular deviation) straight-line drag (horizontal, vertical, and 45-degree accessibility Mouse Keys paths exempted).
 - **Passive vs. explicit click evaluation:** For passive page-level click tracking (`evInt`), `balanced` disables teleport and zero-trajectory penalties, and `strict` requires at least two consecutive teleport clicks before scoring. Calling `evaluateClick()` directly scores each matching click individually.
 - **Always exempted (`0` penalty):** Keyboard activation (`Enter`/`Space`), screen readers (VoiceOver/NVDA/JAWS), trackpad taps, and touch/pen input.
 
@@ -90,6 +96,7 @@ When a user clicks a control before calling a protected API, VeilBreak checks ba
 | `FETCH_METADATA_MISSING` | `+4` | Modern browser UA missing `Sec-Fetch-Site` or `Sec-Fetch-Mode` |
 | `OS_HEADER_CONTRADICTION` / `OS_PLATFORM_CONTRADICTION` | `+4` | User-Agent OS disagrees with `Sec-CH-UA-Platform` or `navigator.platform` |
 | `SEC_CH_UA_GREASE_LIE` | `+2` | Chrome 115+ sent an outdated GREASE brand header |
+| `SEC_CH_UA_VERSION_LIE` | `+4` | `Sec-CH-UA` Chromium/Chrome brand major version disagrees with `User-Agent` by `>= 2` majors |
 
 ## 6. Live 19-browser benchmark (`benchmarks/results.json`)
 

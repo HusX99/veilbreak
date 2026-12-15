@@ -2,11 +2,12 @@
 name: veilbreak
 description: >-
   Operator playbook for VeilBreak, a zero-dependency browser integrity gate
-  that blocks Playwright, Puppeteer, Firecrawl, headless clouds, and stealth
-  anti-detect browsers across 15 Chromium and Firefox consistency checks. Use
-  when protecting web apps, public pages, APIs, or UI widgets against automated
-  scrapers and stealth forks while keeping real Chrome, Firefox, Safari, Brave,
-  mobile, and social in-app browser visitors working with silent UX.
+  that blocks Playwright, Puppeteer, Firecrawl, headless clouds, driverless CDP
+  forks, and stealth anti-detect browsers across 20 cross-engine consistency
+  checks. Use when protecting web apps, public pages, APIs, or UI widgets
+  against automated scrapers and stealth forks while keeping real Chrome,
+  Firefox, Safari, Brave, mobile, and social in-app browser visitors working
+  with silent UX.
 compatibility: Requires Node.js 20+ (zero external runtime dependencies).
 license: Apache-2.0
 ---

@@ -131,10 +131,10 @@ function compileNaturalLanguage(sentence) {
     return {
       input,
       intent: "demo",
-      goal: `Launch live VeilBreak 15-invariant diagnostic playground & <veil-break> demo (${mode})`,
+      goal: `Launch live VeilBreak 20-invariant diagnostic playground & <veil-break> demo (${mode})`,
       options: { port: demoPort, mode },
       command: `node bin/veilbreak.js demo --port ${demoPort} --mode ${mode}`,
-      reasons: ["Open in standard Chrome/Firefox vs any stealth or automation browser to inspect all 15 invariants + click kinematics live"],
+      reasons: ["Open in standard Chrome/Firefox vs any stealth or automation browser to inspect all 20 invariants + click kinematics live"],
     };
   }
 

@@ -29,7 +29,7 @@
 
 </div>
 
-Stealth Playwright and Firecrawl hide standard bot flags and spoof User-Agents, so naive checks either miss them or break Brave, Safari, and screen-reader users. VeilBreak checks 15 Chromium and Firefox browser consistency signals in ~20 ms and gates API calls with short-lived tickets. In our 19-browser test suite, it let **2 / 2** clean desktop browsers through and blocked **17 / 17** automation tools.
+Stealth Playwright, driverless CDP forks, and Firecrawl hide standard bot flags and spoof User-Agents, so naive checks either miss them or break Brave, Safari, and screen-reader users. VeilBreak checks 20 cross-engine browser consistency signals in ~20 ms and gates API calls with short-lived tickets. In our 19-browser test suite, it let **2 / 2** clean desktop browsers through and blocked **17 / 17** automation tools.
 
 ## Quickstart
 
@@ -90,8 +90,8 @@ flowchart LR
 <table>
   <tr>
     <td width="50%" valign="top">
-      <strong>15 cross-engine browser checks</strong><br />
-      Catches headless clouds, stealth plugins, and patched anti-detect browsers across Chromium and Firefox (17 / 17 blocked in our live test suite).
+      <strong>20 cross-engine browser checks</strong><br />
+      Catches headless clouds, driverless CDP forks, JS/Zig headless engines, stealth plugins, and patched anti-detect browsers across Chromium, Firefox, and WebKit (17 / 17 blocked in our live test suite).
     </td>
     <td width="50%" valign="top">
       <strong>Built to avoid false positives</strong><br />
@@ -158,7 +158,7 @@ npx skills add HusX99/veilbreak
 
 ## Documentation
 
-All 15 browser checks, scoring rules, ban strictness tiers, browser edge cases, and known limits live in `docs/`:
+All 20 browser checks, scoring rules, ban strictness tiers, browser edge cases, and known limits live in `docs/`:
 
 - [Beginner's Guide](docs/getting-started-beginners.md) | [Browser Checks & Threat Model](docs/invariants-and-threat-model.md) | [Packaging Guide](docs/PACKAGING.md) | [Benchmark Data](benchmarks/results.json)
 

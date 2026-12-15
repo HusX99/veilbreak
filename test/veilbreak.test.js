@@ -1748,7 +1748,7 @@ test("19. Pass-7 Audit Regressions: zero-exception UTF-8 path DoS fix, LibreWolf
   assert.ok(lockedSdk.includes("POLICY_LOCKED") && lockedSdk.includes("MODE_RANK"), "Locked SRI/unified SDK MUST block data-* policy downgrades");
   assert.ok(lockedSdk.includes("SUSPICIOUS_CLICK_TTL_MS"), "Suspicious clicks MUST persist across ProxySnare's 15s gesture window");
   assert.ok(lockedSdk.includes("!deterministicPrivacyFarble && !cleanRfpPlaceholder"), "Clean native LibreWolf/Firefox RFP MUST be exempted from Canvas2D placeholder scoring");
-  assert.ok(!lockedSdk.includes("dwellMs >= 0"), "Explicit evaluateClick() MUST skip dwellMs === 0 assistive clicks");
+  assert.ok(!/dwellMs\s*>=\s*0/.test(lockedSdk), "Explicit evaluateClick() MUST skip dwellMs === 0 assistive clicks");
 
   // 3) Probes evaluateInteraction skips dwellMs === 0 (NVDA/JAWS virtual cursor)
   const nvdaClick = evaluateInteraction({ isTrusted: true, detail: 1, pointerType: "mouse", pointerMoves: 0, dwellMs: 0, hitExactCenter: true }, { mode: "strict" });
@@ -20795,9 +20795,9 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
   assert.ok(defaultGate.includes("const POLICY_LOCKED = false;"));
   assert.ok(lockedGate.includes("const POLICY_LOCKED = true;"));
 
-  // 3) Playground 15-invariant matrix + allowDevTools forwarding + 0 stale 14-invariant strings
+  // 3) Playground 20-invariant matrix + allowDevTools forwarding + 0 stale 14-invariant strings
   const pgPlain = buildPlaygroundHtml({ mode: "strict" });
-  assert.ok(pgPlain.includes("15-Invariant") && pgPlain.includes("15. Headless Software WebGL"));
+  assert.ok(pgPlain.includes("20-Invariant") && pgPlain.includes("Headless Software WebGL") && pgPlain.includes("Hardware Spec & GPU Vendor Coherence"));
   assert.ok(!pgPlain.includes("data-allow-devtools="));
   const pgDev = buildPlaygroundHtml({ mode: "strict", allowDevTools: true });
   assert.ok(
@@ -20810,7 +20810,7 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
     { method: "GET", url: "/__veilbreak/playground", headers: {} },
     { headersSent: false, writableEnded: false, writeHead() { this.headersSent = true; }, end(b) { mwPgHtml = Buffer.isBuffer(b) ? b.toString("utf8") : String(b || ""); this.writableEnded = true; } }
   );
-  assert.ok(mwPgHtml.includes('data-allow-devtools="true"') && mwPgHtml.includes("15. Headless Software WebGL"));
+  assert.ok(mwPgHtml.includes('data-allow-devtools="true"') && mwPgHtml.includes("Headless Software WebGL"));
 
   for (const rel of [
     "src/browser-sdk.js",
@@ -20916,7 +20916,7 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
   };
   const mintedTk = await mintExtTicket();
 
-  // Oversized attest.f > 0xffff MUST skip extStore.get completely!
+  // Oversized attest.f > DEFINED_FLAG_MASK (0x1fffff) MUST skip extStore.get completely!
   getHits = 0;
   let badFlagSt = 0;
   await mwExt(
@@ -20927,13 +20927,13 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
       headers: makeBrowserHeaders({
         "x-vb-ticket": mintedTk.ticket,
         "x-vb-nonce": "0123456789abcdef",
-        "x-vb-attest": JSON.stringify({ v: 2, s: 0, f: 0x10000, p: "Linux x86_64", d: "a".repeat(64) }),
+        "x-vb-attest": JSON.stringify({ v: 2, s: 0, f: 0x200000, p: "Linux x86_64", d: "a".repeat(64) }),
       }),
     },
     { headersSent: false, writableEnded: false, setHeader() {}, writeHead(c) { badFlagSt = c; this.headersSent = true; }, end() { this.writableEnded = true; } }
   );
   assert.equal(badFlagSt, 403);
-  assert.equal(getHits, 0, "attest.f > 0xffff MUST be rejected before extStore.get()");
+  assert.equal(getHits, 0, "attest.f > DEFINED_FLAG_MASK (0x1fffff) MUST be rejected before extStore.get()");
 
   const validAtt = buildAttestation({
     mode: "strict",
@@ -21475,6 +21475,7 @@ test("77. Keyed VB_HS_V4 hardware witnesses, Sec-CH-UA-Platform cross-check, ste
   const ch = "44c0076abbcfb2e31bf0c786ec208a08";
   const winHdrs = makeBrowserHeaders({
     "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+    "sec-ch-ua": '"Chromium";v="146", "Not.A/Brand";v="24", "Google Chrome";v="146"',
     "sec-ch-ua-platform": '"Windows"',
   });
 
@@ -21552,13 +21553,17 @@ test("77. Keyed VB_HS_V4 hardware witnesses, Sec-CH-UA-Platform cross-check, ste
 
   // 6) Isolated Sec-CH-UA-Platform contradiction (OS-neutral UA) + case-insensitive header lookup
   const neutralUa = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
-  const neutralOkHdrs = makeBrowserHeaders({ "user-agent": neutralUa, "sec-ch-ua-platform": '"Windows"' });
+  const neutralOkHdrs = makeBrowserHeaders({
+    "user-agent": neutralUa,
+    "sec-ch-ua": '"Chromium";v="146", "Not.A/Brand";v="24", "Google Chrome";v="146"',
+    "sec-ch-ua-platform": '"Windows"',
+  });
   assert.equal(
     verifyHandshakeProof({ mode: "strict", headers: neutralOkHdrs, proof: validV4, expectedChallenge: ch, attestSecret: sec }).ok,
     true,
     "OS-neutral UA with matching Windows client hint MUST pass"
   );
-  const linuxChHdrs = makeBrowserHeaders({ "user-agent": neutralUa });
+  const linuxChHdrs = { ...neutralOkHdrs };
   delete linuxChHdrs["sec-ch-ua-platform"];
   linuxChHdrs["sEc-Ch-Ua-PlAtFoRm"] = '"Linux"';
   const osLieRes = verifyHandshakeProof({ mode: "strict", headers: linuxChHdrs, proof: validV4, expectedChallenge: ch, attestSecret: sec });
@@ -21933,4 +21938,853 @@ test("Hardness Profiles, Persistent Disk IP/Subnet Ban Ledger & CLI Hardness Fla
   assert.ok(helpOut.includes("--ban-schedule"));
   assert.ok(helpOut.includes("--subnet-threshold"));
   assert.ok(helpOut.includes("--tarpit-ms"));
+});
+
+test("79. v2.4.0 20-Invariant Stealth Matrix: Cross-Engine Identity, Client Hints, Media/DPR/Pointer, Runtime Injection, Hardware Spec, Worker Realm, Linear Robotic Trajectory & Zero-FP Controls", async () => {
+  const vm = require("node:vm");
+  const {
+    FLAG,
+    DEFINED_FLAG_MASK,
+    decodeFlags,
+    sha256Hex,
+    isAutomationOrCliUa,
+    isAiCrawlerRequest,
+    evaluateRequestHeaders,
+    evaluateInteraction,
+    verifyAttestation,
+    buildHandshakeProof,
+    verifyHandshakeProof,
+  } = require("../src/index.js");
+
+  // 1) Additive FLAG bits 16..20, DEFINED_FLAG_MASK=0x1fffff, decodeFlags & forged-score coherence
+  assert.equal(DEFINED_FLAG_MASK, 0x1fffff);
+  assert.equal(FLAG.ENGINE_IDENTITY_CONTRADICTION, 1 << 16);
+  assert.equal(FLAG.UA_DATA_LIE, 1 << 17);
+  assert.equal(FLAG.MEDIA_GEOMETRY_CONTRADICTION, 1 << 18);
+  assert.equal(FLAG.RUNTIME_INJECTION_LEAK, 1 << 19);
+  assert.equal(FLAG.HARDWARE_SPEC_LIE, 1 << 20);
+  assert.deepEqual(
+    decodeFlags(
+      FLAG.ENGINE_IDENTITY_CONTRADICTION |
+        FLAG.UA_DATA_LIE |
+        FLAG.MEDIA_GEOMETRY_CONTRADICTION |
+        FLAG.RUNTIME_INJECTION_LEAK |
+        FLAG.HARDWARE_SPEC_LIE
+    ),
+    [
+      "ENGINE_IDENTITY_CONTRADICTION",
+      "UA_DATA_LIE",
+      "MEDIA_GEOMETRY_CONTRADICTION",
+      "RUNTIME_INJECTION_LEAK",
+      "HARDWARE_SPEC_LIE",
+    ]
+  );
+
+  // Forged score < minScoreForFlags on new bits 16..20 MUST fail ATTEST_INVALID & BROWSER_PROOF_INVALID
+  for (const [bit, minPts] of [
+    [FLAG.ENGINE_IDENTITY_CONTRADICTION, 4],
+    [FLAG.UA_DATA_LIE, 4],
+    [FLAG.MEDIA_GEOMETRY_CONTRADICTION, 2],
+    [FLAG.RUNTIME_INJECTION_LEAK, 4],
+    [FLAG.HARDWARE_SPEC_LIE, 2],
+  ]) {
+    const forgedScore = minPts - 1;
+    const dAtt = sha256Hex(`VB_ATTEST_V2|tk-f|nonce-12345678|${forgedScore}|${bit}|Linux x86_64`);
+    const vAtt = verifyAttestation({
+      mode: "strict",
+      headers: makeBrowserHeaders(),
+      ticket: "tk-f",
+      nonce: "nonce-12345678",
+      attest: { v: 2, s: forgedScore, f: bit, p: "Linux x86_64", d: dAtt },
+    });
+    assert.equal(vAtt.blocked, true);
+    assert.ok(vAtt.reasons.includes("ATTEST_INVALID"), `Forged low score for flag ${bit} MUST fail ATTEST_INVALID`);
+
+    const dHs = sha256Hex(`VB_HS_V3|ch-f|${forgedScore}|${bit}|Linux x86_64|0||1|10`);
+    const vHs = verifyHandshakeProof({
+      mode: "strict",
+      headers: makeBrowserHeaders(),
+      expectedChallenge: "ch-f",
+      proof: { v: 3, ch: "ch-f", s: forgedScore, f: bit, p: "Linux x86_64", cdp: 0, wr: "", wk: 1, ms: 10, d: dHs },
+    });
+    assert.equal(vHs.blocked, true);
+    assert.ok(vHs.reasons.includes("BROWSER_PROOF_INVALID"), `Forged low score for flag ${bit} MUST fail BROWSER_PROOF_INVALID`);
+
+    // Exact minimum score MUST be accepted as structurally valid (NOT ATTEST_INVALID / BROWSER_PROOF_INVALID)
+    const dAttOk = sha256Hex(`VB_ATTEST_V2|tk-f|nonce-12345678|${minPts}|${bit}|Linux x86_64`);
+    const vAttOk = verifyAttestation({
+      mode: "balanced",
+      headers: makeBrowserHeaders(),
+      ticket: "tk-f",
+      nonce: "nonce-12345678",
+      attest: { v: 2, s: minPts, f: bit, p: "Linux x86_64", d: dAttOk },
+    });
+    assert.ok(!vAttOk.reasons.includes("ATTEST_INVALID"), `Exact min score ${minPts} for flag ${bit} MUST be recognized by verifyAttestation`);
+    if (minPts < 4) assert.equal(vAttOk.blocked, false, `Balanced mode MUST allow valid score-${minPts} attestation for flag ${bit}`);
+
+    const dHsOk = sha256Hex(`VB_HS_V3|ch-f|${minPts}|${bit}|Linux x86_64|0||1|10`);
+    const vHsOk = verifyHandshakeProof({
+      mode: "balanced",
+      headers: makeBrowserHeaders(),
+      expectedChallenge: "ch-f",
+      proof: { v: 3, ch: "ch-f", s: minPts, f: bit, p: "Linux x86_64", cdp: 0, wr: "", wk: 1, ms: 10, d: dHsOk },
+    });
+    assert.ok(!vHsOk.reasons.includes("BROWSER_PROOF_INVALID"), `Exact min score ${minPts} for flag ${bit} MUST be recognized by verifyHandshakeProof`);
+    if (minPts < 4) assert.equal(vHsOk.blocked, false, `Balanced mode MUST allow valid score-${minPts} handshake proof for flag ${bit}`);
+  }
+
+  // Android proof with empty platform MUST trigger OS_PLATFORM_CONTRADICTION in strict mode
+  const andHdrs = makeBrowserHeaders({
+    "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36",
+    "sec-ch-ua": '"Chromium";v="149", "Not.A/Brand";v="24", "Google Chrome";v="149"',
+    "sec-ch-ua-platform": '"Android"',
+  });
+  const dAndEmptyAtt = sha256Hex("VB_ATTEST_V2|tk-and|nonce-12345678|0|0|");
+  const vAndEmptyAtt = verifyAttestation({
+    mode: "strict",
+    headers: andHdrs,
+    ticket: "tk-and",
+    nonce: "nonce-12345678",
+    attest: { v: 2, s: 0, f: 0, p: "", d: dAndEmptyAtt },
+  });
+  assert.equal(vAndEmptyAtt.blocked, true);
+  assert.ok(vAndEmptyAtt.reasons.includes("OS_PLATFORM_CONTRADICTION"), "Android attestation with empty platform MUST trigger OS_PLATFORM_CONTRADICTION");
+  const dAndEmptyHs = sha256Hex("VB_HS_V3|ch-and|0|0||0||1|10");
+  const vAndEmptyHs = verifyHandshakeProof({
+    mode: "strict",
+    headers: andHdrs,
+    expectedChallenge: "ch-and",
+    proof: { v: 3, ch: "ch-and", s: 0, f: 0, p: "", cdp: 0, wr: "", wk: 1, ms: 10, d: dAndEmptyHs },
+  });
+  assert.equal(vAndEmptyHs.blocked, true);
+  assert.ok(vAndEmptyHs.reasons.includes("OS_PLATFORM_CONTRADICTION"), "Android handshake proof with empty platform MUST trigger OS_PLATFORM_CONTRADICTION");
+
+  // 2) Server-side UA & header detection across lesser-known stealth browsers, AI agents & TLS impersonators
+  for (const ua of [
+    "Mozilla/5.0 Lightpanda/1.0",
+    "chromedp/0.11",
+    "go-rod/0.116",
+    "nodriver/0.38",
+    "zendriver/0.6",
+    "patchright/1.49",
+    "seleniumbase/4.33",
+    "DrissionPage/4.1",
+    "Botasaurus/4.0",
+    "pydoll/1.2",
+    "Camoufox/135.0",
+    "CloakBrowser/146.0",
+    "BotBrowser/1.0",
+    "HeadlessX/2.0",
+    "curl-impersonate/0.6",
+    "rquest/5.1",
+    "primp/0.14",
+    "cycletls/1.0",
+    "impit/0.2",
+    "Splash/3.5",
+  ]) {
+    assert.equal(isAutomationOrCliUa({ "user-agent": ua }), true, `Expected automation/stealth UA blocked: ${ua}`);
+  }
+  for (const ua of [
+    "Crawl4AI/0.6",
+    "Scrapling/0.3",
+    "Skyvern/1.0",
+    "AnchorBrowser/1.0",
+    "MultiOn/1.0",
+    "AgentQL/1.0",
+    "OAI-Operator/1.0",
+    "ChatGPT-Agent/1.0",
+    "Claude-Agent/1.0",
+    "MistralAI-User/1.0",
+    "Cohere-AI/1.0",
+    "Amazonbot/0.1",
+    "Timpibot/0.8",
+    "YouBot/1.0",
+    "spider-rs/2.0",
+    "katana/1.1",
+    "feroxbuster/2.11",
+  ]) {
+    assert.equal(isAiCrawlerRequest({ "user-agent": ua }), true, `Expected AI crawler/agent UA blocked: ${ua}`);
+  }
+  // Zero-FP guards for social in-app browsers, games & enterprise headers
+  assert.equal(
+    isAiCrawlerRequest({ "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 [FBAN/FB4A;FBPN/com.facebook.katana;FBAV/450.0.0.0]" }),
+    false,
+    "Facebook Android IAB (FBPN/com.facebook.katana) MUST NOT trigger katana crawler rule"
+  );
+  assert.equal(isAiCrawlerRequest({ "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EverQuest/2.1 Chrome/149.0.0.0 Safari/537.36" }), false, "EverQuest MUST NOT match AI crawler rules");
+  assert.equal(isAutomationOrCliUa({ "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EverQuest/2.1 Chrome/149.0.0.0 Safari/537.36" }), false, "EverQuest MUST NOT match rquest/ automation UA rule");
+  assert.equal(isAiCrawlerRequest({ "user-agent": "meta-externalagent/1.1 (+http://www.facebook.com/externalhit_uatext.php)" }), false, "Meta OG link previewer MUST stay 0-FP");
+  assert.equal(isAiCrawlerRequest({ "user-agent": "Mozilla/5.0 Chrome/149.0.0.0", "x-steel-tenant": "acme" }), false, "Generic x-steel-* app header MUST stay 0-FP");
+  const verLieHdr = evaluateRequestHeaders({
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+    "sec-ch-ua": '"Chromium";v="128", "Google Chrome";v="128", "Not.A/Brand";v="24"',
+    "sec-ch-ua-platform": '"Windows"',
+  });
+  assert.ok(verLieHdr.reasons.includes("SEC_CH_UA_VERSION_LIE"), "UA Chrome/149 vs Sec-CH-UA Chromium v128 MUST trigger SEC_CH_UA_VERSION_LIE");
+  for (const hdr of [
+    "x-browserbase-session",
+    "x-hyperbrowser-id",
+    "x-steel-browser-session",
+    "x-zenrows-key",
+    "x-oxylabs-req",
+    "x-brightdata-zone",
+    "x-zyte-api",
+    "x-scrapfly-session",
+    "x-crawl4ai-job",
+  ]) {
+    assert.equal(isAiCrawlerRequest({ "user-agent": "Mozilla/5.0 Chrome/149.0.0.0", [hdr]: "1" }), true, `Header ${hdr} MUST trigger AI crawler denial`);
+  }
+
+  // Server-side iPhone/Android OS header, platform & desktop-GPU-on-mobile coherence
+  const iosSpoofHdr = evaluateRequestHeaders({
+    "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    "sec-ch-ua-platform": '"Linux"',
+  });
+  assert.ok(iosSpoofHdr.reasons.includes("OS_HEADER_CONTRADICTION"));
+  const iosGpuProof = buildHandshakeProof({
+    mode: "strict",
+    challenge: "ch-ios-gpu",
+    telemetry: { platform: "iPhone", webglRenderer: "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11)" },
+  });
+  const iosGpuVerdict = verifyHandshakeProof({
+    mode: "strict",
+    headers: {
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    },
+    expectedChallenge: "ch-ios-gpu",
+    proof: iosGpuProof,
+  });
+  assert.equal(iosGpuVerdict.blocked, true);
+  assert.ok(iosGpuVerdict.reasons.includes("WEBGL_HARDWARE_COHERENCE_LIE"));
+
+  // 3) Stage-2 LINEAR_ROBOTIC_TRAJECTORY blocks straight diagonal bot move while allowing human curve & Mouse Keys axis-lock
+  const linBot = evaluateInteraction({
+    isTrusted: true,
+    detail: 1,
+    pointerType: "mouse",
+    pointerMoves: 15,
+    dwellMs: 65,
+    hitExactCenter: true,
+    linearTrajectory: true,
+  });
+  assert.equal(linBot.blocked, true);
+  assert.ok(linBot.reasons.includes("LINEAR_ROBOTIC_TRAJECTORY"));
+
+  const touchExempt = evaluateInteraction({
+    isTrusted: true,
+    detail: 1,
+    pointerType: "touch",
+    pointerMoves: 15,
+    dwellMs: 65,
+    hitExactCenter: true,
+    linearTrajectory: true,
+  });
+  assert.equal(touchExempt.blocked, false);
+
+  // 4) Live Browser SDK VM harness exercising ALL 5 new invariants + Worker realm + Linear Trajectory + Zero-FP controls
+  const runStealthVm = ({
+    ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    platform: navPlatform = "Linux x86_64",
+    hw = 8,
+    dm = 32,
+    maxTouchPoints = 0,
+    language = "en-US",
+    cssProps = { display: true, "-webkit-app-region": true },
+    mozInner = undefined,
+    uaData = { brands: [{ brand: "Google Chrome", version: "158" }, { brand: "Chromium", version: "158" }], platform: "Linux", mobile: false },
+    svgLen = 210.67,
+    svgThrow = false,
+    svgMissing = false,
+    svgCtor = true,
+    screenW = 1920,
+    screenH = 1080,
+    availW = 1920,
+    availH = 1040,
+    innerW = 1280,
+    innerH = 720,
+    outerW = 1280,
+    outerH = 820,
+    dpr = 1,
+    mmOverride = null,
+    glVendor = "Google Inc. (NVIDIA)",
+    glRenderer = "ANGLE (NVIDIA, Vulkan 1.3.289 (NVIDIA GeForce RTX 4070))",
+    glMaxTex = 32768,
+    extraWinProps = {},
+    htmlAttrs = {},
+    workerReply = null,
+    nonV8Eval = false,
+    stackOverride = null,
+    uaDataThrows = false,
+    ownUaData = false,
+    isSecureContext = true,
+    canvasDeterministicNoise = false,
+    tzOffsetMin = 0,
+    intlTz = "UTC",
+    oscpu: navOscpu = undefined,
+    origin = "https://app.example",
+  } = {}) => {
+    const src = buildBrowserGateScript({ defaultMode: "strict", antiCdp: true, autoBlockPage: false });
+    const listeners = {};
+    const vmConsole = { debug: function debug() {}, log() {}, warn() {} };
+    const cssFn = function supports(prop) { return Boolean(cssProps[prop]); };
+    const defaultMm = function matchMedia(q) {
+      if (mmOverride && Object.prototype.hasOwnProperty.call(mmOverride, q)) return { matches: Boolean(mmOverride[q]) };
+      const minW = /\(min-width:\s*(\d+)px\)/.exec(q);
+      if (minW) return { matches: innerW >= Number(minW[1]) };
+      const maxW = /\(max-width:\s*(\d+)px\)/.exec(q);
+      if (maxW) return { matches: innerW <= Number(maxW[1]) };
+      const minR = /\(min-resolution:\s*([\d.]+)dppx\)/.exec(q);
+      if (minR) return { matches: dpr >= Number(minR[1]) };
+      const maxR = /\(max-resolution:\s*([\d.]+)dppx\)/.exec(q);
+      if (maxR) return { matches: dpr <= Number(maxR[1]) };
+      if (q === "(pointer:fine)" || q === "(pointer: fine)") return { matches: maxTouchPoints === 0 };
+      if (q === "(hover:hover)" || q === "(hover: hover)") return { matches: maxTouchPoints === 0 };
+      if (q === "(any-pointer:coarse)" || q === "(any-pointer: coarse)") return { matches: maxTouchPoints > 0 };
+      return { matches: false };
+    };
+    const nativeRefs = new Set([vmConsole.debug, cssFn, defaultMm, TextEncoder.prototype.encode, Headers.prototype.set, Headers.prototype.get]);
+
+    const ifrCtx = vm.createContext({ console: { debug: vmConsole.debug }, CSS: { supports: cssFn }, matchMedia: defaultMm, _nativeRefs: nativeRefs });
+    const ifrWin = vm.runInContext(
+      `(() => {
+        const orig = Function.prototype.toString;
+        const okNames = new Set(["TextEncoder","TextDecoder","Headers","URL","delete","has","createObjectURL","revokeObjectURL","Blob","Worker","postMessage","terminate","MutationObserver","observe","takeRecords","toString","createElement","createElementNS","appendChild","attachShadow","get documentElement","get contentWindow","getAttribute","setAttribute","Event","get isTrusted","webdriver","platform","userAgent","toDataURL","getContext","fillRect","getImageData","getParameter","readPixels","getExtension","getSupportedExtensions","getBoundingClientRect","get offsetWidth","debug","now","supports","addEventListener","setTimeout","clearTimeout","decode","matchMedia","get matches","getTotalLength","resolvedOptions"]);
+        Function.prototype.toString = function toString() {
+          if (typeof this === "function" && (_nativeRefs.has(this) || okNames.has(this.name))) return "function " + this.name + "() { [native code] }";
+          return orig.call(this);
+        };
+        class Navigator {}
+        Object.defineProperty(Navigator.prototype, "webdriver", { configurable: true, get: function webdriver() { return false; } });
+        globalThis.Navigator = Navigator;
+        globalThis.navigator = Object.create(Navigator.prototype);
+        if (${JSON.stringify(mozInner !== undefined)}) globalThis.mozInnerScreenX = ${JSON.stringify(mozInner ?? 0)};
+        return globalThis;
+      })();`,
+      ifrCtx
+    );
+    if (uaData) ifrWin.navigator.userAgentData = uaData;
+
+    class ShadowRoot { appendChild(c) { return c; } }
+    class HTMLIFrameElement { constructor() { this.style = {}; } get contentWindow() { return ifrWin; } remove() {} }
+    class Node { appendChild(c) { return c; } }
+    class Element extends Node {
+      constructor() { super(); this.style = {}; }
+      get shadowRoot() { return null; }
+      attachShadow() { return new ShadowRoot(); }
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(htmlAttrs, k) ? htmlAttrs[k] : null; }
+      setAttribute() {}
+      remove() {}
+      get offsetWidth() {
+        const f = this.style.fontFamily;
+        if (f === "sans-serif") return 120;
+        if (f === '"Arial",monospace') return 112;
+        if (f === '"Times New Roman",monospace') return 108;
+        if (f && (f.includes("Segoe UI") || f.includes("Helvetica Neue"))) return 115;
+        return 100;
+      }
+      closest() { return this.tagName === "BUTTON" ? this : null; }
+      getClientRects() { return [this.getBoundingClientRect()]; }
+      getBoundingClientRect() { return { left: 10, top: 20, right: 110, bottom: 70, width: 100, height: 50 }; }
+    }
+    class FakeGl {
+      constructor() { this.DITHER = 1; this.COLOR_BUFFER_BIT = 1; this.RGBA = 1; this.UNSIGNED_BYTE = 1; this.MAX_TEXTURE_SIZE = 3379; }
+      disable() {}
+      clearColor() {}
+      clear() {}
+      readPixels(_x, _y, _w, _h, _f, _t, buf) { for (let i = 0; i < buf.length; i += 4) { buf[i] = 128; buf[i + 1] = 128; buf[i + 2] = 128; buf[i + 3] = 255; } }
+      getExtension(name) {
+        if (name === "WEBGL_debug_renderer_info") return { UNMASKED_RENDERER_WEBGL: 37446, UNMASKED_VENDOR_WEBGL: 37445 };
+        if (name === "WEBGL_lose_context") return { loseContext() {} };
+        return null;
+      }
+      getParameter(p) {
+        if (p === 37446) return glRenderer;
+        if (p === 37445) return glVendor;
+        if (p === 3379) return glMaxTex;
+        return 0;
+      }
+      getSupportedExtensions() {
+        return Array.from({ length: 34 }, (_, i) => i === 0 ? "KHR_parallel_shader_compile" : `EXT_${i}`);
+      }
+    }
+    class FakeCanvasCtx {
+      fillRect() {}
+      getImageData() {
+        const d = new Uint8ClampedArray(32 * 32 * 4);
+        for (let i = 0; i < d.length; i += 4) {
+          const shift = canvasDeterministicNoise && i === 0 ? 1 : 0;
+          d[i] = 128 + shift; d[i + 1] = 128; d[i + 2] = 128; d[i + 3] = 255;
+        }
+        return { data: d };
+      }
+    }
+    class FakeCanvas extends Element {
+      getContext(kind) { return kind === "2d" ? new FakeCanvasCtx() : (kind === "webgl2" || kind === "webgl") ? new FakeGl() : null; }
+      toDataURL() { return "data:image/png;base64,AAAA"; }
+    }
+    class Document extends Node {
+      constructor() { super(); this.readyState = "complete"; this.currentScript = null; this.baseURI = `${origin}/`; this._el = new Element(); this.body = new Element(); }
+      get documentElement() { return this._el; }
+      createElement(t) { return t === "iframe" ? new HTMLIFrameElement() : t === "canvas" ? new FakeCanvas() : new Element(); }
+      createElementNS(_ns, tag) {
+        if (tag === "path") {
+          if (svgMissing) return { setAttribute() {} };
+          return {
+            setAttribute() {},
+            getTotalLength() {
+              if (svgThrow) throw new Error("not implemented");
+              return svgLen;
+            },
+          };
+        }
+        return new Element();
+      }
+      addEventListener() {}
+    }
+    const VmEvent = class Event {
+      constructor(type, trusted) { this.type = type; this._tr = trusted; }
+      get isTrusted() { return this._tr; }
+    };
+    const VmNavigator = class Navigator {};
+    Object.defineProperty(VmNavigator.prototype, "webdriver", { get: function webdriver() { return false; }, configurable: true });
+    Object.defineProperty(VmNavigator.prototype, "platform", { get: function platform() { return navPlatform; }, configurable: true });
+    Object.defineProperty(VmNavigator.prototype, "userAgent", { get: function userAgent() { return ua; }, configurable: true });
+    if (uaData && !ownUaData && !uaDataThrows) {
+      Object.defineProperty(VmNavigator.prototype, "userAgentData", { get: function userAgentData() { return uaData; }, configurable: true });
+    }
+    if (navOscpu !== undefined) {
+      Object.defineProperty(VmNavigator.prototype, "oscpu", { get: function oscpu() { return navOscpu; }, configurable: true });
+      ifrWin.navigator.oscpu = navOscpu;
+    }
+    const navInst = Object.create(VmNavigator.prototype);
+    navInst.hardwareConcurrency = hw;
+    if (dm !== undefined && dm !== null) navInst.deviceMemory = dm;
+    navInst.maxTouchPoints = maxTouchPoints;
+    navInst.language = language;
+    if (uaDataThrows) {
+      Object.defineProperty(navInst, "userAgentData", { get() { throw new Error("blocked"); }, configurable: true });
+    } else if (uaData && ownUaData) {
+      navInst.userAgentData = uaData;
+    }
+
+    const VmWorker = class Worker {
+      postMessage() {
+        if (workerReply) setTimeout(() => { if (this.onmessage) this.onmessage({ data: workerReply }); }, 1);
+        else setTimeout(() => { if (this.onerror) this.onerror({}); }, 1);
+      }
+      terminate() {}
+    };
+    const VmURL = function URL(u) { return new globalThis.URL(u); };
+    VmURL.createObjectURL = function createObjectURL() { return "blob:1"; };
+    VmURL.revokeObjectURL = function revokeObjectURL() {};
+    let nowMs = 10000;
+    const ctxObj = {
+      Event: VmEvent, Navigator: VmNavigator, navigator: navInst,
+      HTMLCanvasElement: FakeCanvas, CanvasRenderingContext2D: FakeCanvasCtx, WebGL2RenderingContext: FakeGl, WebGLRenderingContext: FakeGl,
+      HTMLElement: Element, Element, Node, Document, HTMLIFrameElement, ShadowRoot,
+      document: new Document(),
+      CSS: { supports: cssFn },
+      TextEncoder, TextDecoder, Headers, URL: VmURL,
+      Blob, Worker: VmWorker,
+      console: vmConsole, setTimeout, clearTimeout,
+      performance: { now: function now() { return nowMs; }, getEntriesByType() { return []; } },
+      screen: { width: screenW, height: screenH, availWidth: availW, availHeight: availH },
+      innerWidth: innerW, innerHeight: innerH, outerWidth: outerW, outerHeight: outerH,
+      devicePixelRatio: dpr, screenX: 40, screenY: 40,
+      matchMedia: defaultMm,
+      isSecureContext,
+      getComputedStyle: () => ({ transform: "none", zoom: "1", visibility: "visible", display: "block", opacity: "1" }),
+      location: { origin, href: `${origin}/`, pathname: "/" },
+      addEventListener: function addEventListener(ev, fn) { if (!listeners[ev]) listeners[ev] = []; listeners[ev].push(fn); },
+      _nativeRefs: nativeRefs,
+      ...(svgCtor ? { SVGPathElement: function SVGPathElement() {} } : {}),
+      ...(mozInner !== undefined ? { mozInnerScreenX: mozInner } : {}),
+      ...extraWinProps,
+    };
+    const ctx = vm.createContext(ctxObj);
+    ctx.window = ctx;
+    const advanceClock = (ms) => { nowMs += ms; };
+    if (nonV8Eval) {
+      ifrWin.eval = () => {};
+      ifrWin.Error = class NonV8Error { constructor() { this.stack = "@https://app.example/a.js:1:1\n"; } };
+    }
+    if (stackOverride) {
+      ifrWin.Error = class LeakError { constructor() { this.stack = stackOverride; } };
+    }
+    if (tzOffsetMin !== 0 || intlTz !== "UTC") {
+      vm.runInContext(
+        `Date.prototype.getTimezoneOffset = function getTimezoneOffset() { return ${Number(tzOffsetMin)}; };
+         const _origRO = Intl.DateTimeFormat.prototype.resolvedOptions;
+         Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions() { return { ..._origRO.call(this), timeZone: ${JSON.stringify(intlTz)} }; };
+         _nativeRefs.add(Date.prototype.getTimezoneOffset);
+         _nativeRefs.add(Intl.DateTimeFormat.prototype.resolvedOptions);`,
+        ctx
+      );
+    }
+    vm.runInContext(
+      `(() => {
+        const orig = Function.prototype.toString;
+        const okNames = new Set(["TextEncoder","TextDecoder","Headers","URL","delete","has","createObjectURL","revokeObjectURL","Blob","Worker","postMessage","terminate","MutationObserver","observe","takeRecords","toString","createElement","createElementNS","appendChild","attachShadow","get documentElement","get contentWindow","getAttribute","setAttribute","Event","get isTrusted","webdriver","platform","userAgent","toDataURL","getContext","fillRect","getImageData","getParameter","readPixels","getExtension","getSupportedExtensions","getBoundingClientRect","get offsetWidth","debug","now","supports","addEventListener","setTimeout","clearTimeout","decode","matchMedia","get matches","getTotalLength","resolvedOptions"]);
+        Function.prototype.toString = function toString() {
+          if (${JSON.stringify(nonV8Eval)} && (this === eval || this === _nonV8Eval)) return "function eval() {\\n    [native code]\\n}";
+          if (typeof this === "function" && (_nativeRefs.has(this) || okNames.has(this.name))) return "function " + this.name + "() { [native code] }";
+          return orig.call(this);
+        };
+      })();`,
+      Object.assign(ctx, { _nonV8Eval: ifrWin.eval })
+    );
+    vm.runInContext(src, ctx);
+    return { ctx, listeners, Element, VmEvent, advanceClock };
+  };
+
+  // Zero-FP real-world profiles (MUST score 0 / allowed!)
+  const cleanChrome158 = await runStealthVm({ dm: 32, hw: 16 }).ctx.VeilBreak.verify();
+  assert.equal(cleanChrome158.blocked, false, `Real Chrome 158 (dm=32) MUST stay 0-FP (got ${cleanChrome158.reasons})`);
+  assert.equal(cleanChrome158.score, 0);
+
+  const cleanWinArmAdreno = await runStealthVm({
+    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+    platform: "Win32",
+    uaData: { brands: [{ brand: "Chromium", version: "149" }], platform: "Windows", mobile: false },
+    glVendor: "Google Inc. (Qualcomm)",
+    glRenderer: "ANGLE (Qualcomm, Adreno(TM) X1-85 GPU Direct3D11 vs_5_0 ps_5_0)",
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanWinArmAdreno.blocked, false, `Snapdragon X Elite Windows ARM64 (Adreno GPU) MUST stay 0-FP (got ${cleanWinArmAdreno.reasons})`);
+
+  const vmFirefoxTor = runStealthVm({
+    ua: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+    platform: "Linux x86_64",
+    dm: null,
+    uaData: null,
+    cssProps: { display: true, "-moz-appearance": true },
+    mozInner: 0,
+    nonV8Eval: true,
+    svgMissing: true,
+    svgCtor: false,
+  });
+  assert.equal("deviceMemory" in vmFirefoxTor.ctx.navigator, false, "Firefox fixture MUST omit navigator.deviceMemory");
+  const cleanFirefoxTorSafest = await vmFirefoxTor.ctx.VeilBreak.verify();
+  assert.equal(cleanFirefoxTorSafest.blocked, false, `Firefox/Tor Safest (svg.disabled) MUST stay 0-FP (got ${cleanFirefoxTorSafest.reasons})`);
+
+  const vmIosFxiOS = runStealthVm({
+    ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15",
+    platform: "iPhone",
+    dm: null,
+    maxTouchPoints: 5,
+    uaData: null,
+    cssProps: { display: true },
+    nonV8Eval: true,
+    glVendor: "Apple Inc.",
+    glRenderer: "Apple GPU",
+  });
+  assert.equal("deviceMemory" in vmIosFxiOS.ctx.navigator, false, "iOS Firefox fixture MUST omit navigator.deviceMemory");
+  const cleanIosFxiOS = await vmIosFxiOS.ctx.VeilBreak.verify();
+  assert.equal(cleanIosFxiOS.blocked, false, `Real iOS Firefox (FxiOS WebKit) MUST stay 0-FP (got ${cleanIosFxiOS.reasons})`);
+
+  // Additional Zero-FP real-world profiles (swarm-review verified)
+  const cleanIntelMacNvidia = await runStealthVm({
+    ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+    platform: "MacIntel",
+    uaData: { brands: [{ brand: "Chromium", version: "149" }], platform: "macOS", mobile: false },
+    glVendor: "Apple Inc.",
+    glRenderer: "NVIDIA GeForce GT 750M OpenGL Engine",
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanIntelMacNvidia.blocked, false, `Legacy Intel Mac with NVIDIA GPU MUST stay 0-FP (got ${cleanIntelMacNvidia.reasons})`);
+
+  const cleanAndroidShieldTegra = await runStealthVm({
+    ua: "Mozilla/5.0 (Linux; Android 11; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+    platform: "Linux aarch64",
+    maxTouchPoints: 0,
+    uaData: { brands: [{ brand: "Chromium", version: "149" }], platform: "Android", mobile: false },
+    glVendor: "NVIDIA Corporation",
+    glRenderer: "NVIDIA Tegra",
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanAndroidShieldTegra.blocked, false, `Android NVIDIA Shield Tegra MUST stay 0-FP (got ${cleanAndroidShieldTegra.reasons})`);
+
+  const cleanStackLimitZero = await runStealthVm({ stackOverride: "Error: x" }).ctx.VeilBreak.verify();
+  assert.equal(cleanStackLimitZero.blocked, false, `Chrome with Error.stackTraceLimit=0 MUST stay 0-FP (got ${cleanStackLimitZero.reasons})`);
+
+  const cleanElectronApp = await runStealthVm({
+    extraWinProps: { process: { versions: { electron: "33.0.0" } }, cefQuery: () => {} },
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanElectronApp.blocked, false, `Legitimate Electron/CEF desktop app MUST stay 0-FP (got ${cleanElectronApp.reasons})`);
+
+  const cleanBravePlainHttp = await runStealthVm({
+    origin: "http://192.168.1.50:8080",
+    isSecureContext: false,
+    uaData: null,
+    canvasDeterministicNoise: true,
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanBravePlainHttp.blocked, false, `Brave deterministic Canvas2D farble on plain HTTP LAN MUST stay 0-FP (got ${cleanBravePlainHttp.reasons})`);
+
+  const cleanHtmlDriverAttr = await runStealthVm({ htmlAttrs: { driver: "true" } }).ctx.VeilBreak.verify();
+  assert.equal(cleanHtmlDriverAttr.blocked, false, `Page-owned <html driver="true"> MUST stay 0-FP (got ${cleanHtmlDriverAttr.reasons})`);
+
+  const cleanCypressThemeGlobal = await runStealthVm({ extraWinProps: { CypressTheme: { dark: true } } }).ctx.VeilBreak.verify();
+  assert.equal(cleanCypressThemeGlobal.blocked, false, `Page-owned CypressTheme global MUST stay 0-FP (got ${cleanCypressThemeGlobal.reasons})`);
+
+  const cleanDomNamedCypress = await runStealthVm({ extraWinProps: { Cypress: { nodeType: 1, tagName: "DIV" } } }).ctx.VeilBreak.verify();
+  assert.equal(cleanDomNamedCypress.blocked, false, `HTML named element <div id="Cypress"> on window MUST stay 0-FP (got ${cleanDomNamedCypress.reasons})`);
+
+  const cleanEvalPathUrl = await runStealthVm({
+    stackOverride: "Error: x\n    at run (https://app.example/evaluateOnNewDocument/gate.js:12:4)",
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanEvalPathUrl.blocked, false, `Script URL containing /evaluateOnNewDocument/ MUST stay 0-FP (got ${cleanEvalPathUrl.reasons})`);
+
+  const cleanAndroidDesktopWorker = await runStealthVm({
+    ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+    platform: "Linux x86_64",
+    dm: 8,
+    maxTouchPoints: 5,
+    uaData: { brands: [{ brand: "Chromium", version: "149" }], platform: "Linux", mobile: false },
+    extraWinProps: { trustedTypes: { defaultPolicy: null } },
+    workerReply: {
+      ua: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36",
+      pl: "Linux armv81",
+      hw: 8,
+      dm: 8,
+      lg: "en-US",
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      up: "Android",
+      es: 1,
+      wd: false,
+      oc: 1,
+      wr: "",
+      cdp: 0,
+      sd: 1,
+    },
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanAndroidDesktopWorker.details.workerOk, true, "Worker MUST actually run even when window.trustedTypes exists with defaultPolicy:null");
+  assert.equal(cleanAndroidDesktopWorker.blocked, false, `Android Desktop-Site mode Worker MUST stay 0-FP (got ${cleanAndroidDesktopWorker.reasons})`);
+
+  const cleanAndroidFoldable = await runStealthVm({
+    ua: "Mozilla/5.0 (Linux; Android 14; SM-F956B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36",
+    platform: "Linux armv81",
+    maxTouchPoints: 5,
+    screenW: 768,
+    screenH: 915,
+    uaData: { brands: [{ brand: "Chromium", version: "149" }], platform: "Android", mobile: false },
+    glVendor: "Qualcomm",
+    glRenderer: "Adreno (TM) 750",
+  }).ctx.VeilBreak.verify();
+  assert.equal(cleanAndroidFoldable.blocked, false, `Unfolded Android foldable (width=768, mobile:false) MUST stay 0-FP (got ${cleanAndroidFoldable.reasons})`);
+
+  // Stealth & Lesser-Known Browser Adversarial Detections (MUST BLOCK!)
+  // A) Lightpanda (V8 + Zig DOM: real CSS without Blink -webkit-app-region, broken SVG Bezier, __lightpanda global)
+  const lightpanda = await runStealthVm({
+    cssProps: { display: true },
+    uaData: null,
+    svgMissing: true,
+    extraWinProps: { __lightpanda: {} },
+  }).ctx.VeilBreak.verify();
+  assert.equal(lightpanda.blocked, true);
+  assert.ok(lightpanda.reasons.includes("ENGINE_IDENTITY_CONTRADICTION"), `Lightpanda MUST trigger ENGINE_IDENTITY_CONTRADICTION (got ${lightpanda.reasons})`);
+  assert.ok(lightpanda.reasons.includes("RUNTIME_INJECTION_LEAK"), `Lightpanda MUST trigger RUNTIME_INJECTION_LEAK (got ${lightpanda.reasons})`);
+
+  // B) Camoufox (Gecko C++ fork spoofing Chrome + __camoufox leak + media viewport mismatch)
+  const camoufox = await runStealthVm({
+    cssProps: { display: true, "-moz-appearance": true },
+    mozInner: 12,
+    oscpu: "Linux x86_64",
+    uaData: null,
+    nonV8Eval: true,
+    mmOverride: { "(min-width:1288px)": true },
+    extraWinProps: { __camoufox: true },
+  }).ctx.VeilBreak.verify();
+  assert.equal(camoufox.blocked, true);
+  assert.ok(camoufox.reasons.includes("ENGINE_IDENTITY_CONTRADICTION"));
+  assert.ok(camoufox.reasons.includes("MEDIA_GEOMETRY_CONTRADICTION"));
+  assert.ok(camoufox.reasons.includes("RUNTIME_INJECTION_LEAK"));
+
+  // C) Patchright / Rebrowser / DrissionPage / Botasaurus / Pydoll / $wdc_ / Hex-patched ChromeDriver / <html webdriver> / sourceURL leak / throwing userAgentData
+  for (const [label, opts] of [
+    ["Patchright HeadlessChrome brands", { uaData: { brands: [{ brand: "HeadlessChrome", version: "149" }], platform: "Linux", mobile: false } }],
+    ["UA vs Chromium brand major mismatch", { uaData: { brands: [{ brand: "Chromium", version: "128" }], platform: "Linux", mobile: false } }],
+    ["Throwing navigator.userAgentData getter", { uaDataThrows: true }],
+    ["Own-property navigator.userAgentData spoof", { ownUaData: true }],
+    ["$wdc_ ChromeDriver leak", { extraWinProps: { $wdc_abcdef123456: 1 } }],
+    ["Hex-patched ChromeDriver global", { extraWinProps: { $xyz_ABCDEFGHIJKLMNOPQR_Array: [] } }],
+    ["Rebrowser global", { extraWinProps: { __rebrowser_init: 1 } }],
+    ["DrissionPage global", { extraWinProps: { __drission: 1 } }],
+    ["Botasaurus global", { extraWinProps: { __botasaurus: 1 } }],
+    ["Pydoll global", { extraWinProps: { __pydoll: 1 } }],
+    ["HTML webdriver attribute", { htmlAttrs: { webdriver: "true" } }],
+    ["Exact window.Cypress global", { extraWinProps: { Cypress: {} } }],
+    ["CDP evaluate sourceURL stack leak", { stackOverride: "Error: x\n    at pptr:evaluate;__puppeteer_evaluation_script__:1:1" }],
+    ["CDP evaluateOnNewDocument evaluation frame", { stackOverride: "Error: x\n    at evaluateOnNewDocument:1:1" }],
+  ]) {
+    const r = await runStealthVm(opts).ctx.VeilBreak.verify();
+    assert.equal(r.blocked, true, `${label} MUST be blocked (got score=${r.score}, reasons=${r.reasons})`);
+  }
+
+  // D) Anti-detect Chromium forks (GoLogin/AdsPower/Multilogin/Dolphin/Octo/BotBrowser/BitBrowser): hardware specs, iOS/Android cross-GPU, UTC tz lie, media/DPR/pointer, Worker tz/dm/lg mismatch
+  const hwBad = await runStealthVm({ dm: 6, glVendor: "Apple Inc.", glRenderer: "ANGLE (Direct3D11 SwiftShader)" }).ctx.VeilBreak.verify();
+  assert.equal(hwBad.blocked, true);
+  assert.ok(hwBad.reasons.includes("HARDWARE_SPEC_LIE"));
+
+  const vmIosAdreno = runStealthVm({
+    ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    platform: "iPhone", dm: null, maxTouchPoints: 5, uaData: null, cssProps: { display: true }, nonV8Eval: true,
+    glVendor: "Qualcomm", glRenderer: "Adreno (TM) 740",
+  });
+  assert.equal("deviceMemory" in vmIosAdreno.ctx.navigator, false, "iOS Adreno fixture MUST omit navigator.deviceMemory");
+  const iosAdreno = await vmIosAdreno.ctx.VeilBreak.verify();
+  assert.equal(iosAdreno.blocked, true);
+  assert.ok(iosAdreno.reasons.includes("HARDWARE_SPEC_LIE"));
+
+  const utcTzLie = await runStealthVm({ intlTz: "UTC", tzOffsetMin: 300 }).ctx.VeilBreak.verify();
+  assert.equal(utcTzLie.blocked, true);
+  assert.ok(utcTzLie.reasons.includes("HARDWARE_SPEC_LIE"));
+
+  const dprLie = await runStealthVm({ dpr: 2, mmOverride: { "(min-resolution:0.1dppx)": true, "(max-resolution:1.65dppx)": true } }).ctx.VeilBreak.verify();
+  assert.equal(dprLie.blocked, true);
+  assert.ok(dprLie.reasons.includes("MEDIA_GEOMETRY_CONTRADICTION"));
+
+  const mobileDesktopPtr = await runStealthVm({
+    ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36",
+    platform: "Linux armv8l",
+    maxTouchPoints: 0,
+    screenW: 412,
+    screenH: 915,
+    uaData: { brands: [{ brand: "Chromium", version: "149" }], platform: "Android", mobile: false },
+  }).ctx.VeilBreak.verify();
+  assert.equal(mobileDesktopPtr.blocked, true);
+  assert.ok(mobileDesktopPtr.reasons.includes("UA_DATA_LIE"));
+  assert.ok(mobileDesktopPtr.reasons.includes("MEDIA_GEOMETRY_CONTRADICTION"));
+
+  const workerTzLie = await runStealthVm({
+    workerReply: {
+      ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      pl: "Linux x86_64",
+      hw: 8,
+      dm: 16, // contradicts main dm=32!
+      lg: "zh-CN", // contradicts main en-US!
+      tz: "Asia/Shanghai",
+      up: "Linux",
+      es: 1,
+      wd: false,
+      oc: 1,
+      wr: "",
+      cdp: 0,
+      sd: 1,
+    },
+  }).ctx.VeilBreak.verify();
+  assert.equal(workerTzLie.blocked, true);
+  assert.ok(workerTzLie.reasons.includes("WORKER_REALM_CONTRADICTION"));
+
+  // Exercise the ACTUAL emitted workerProbeSrc from buildBrowserGateScript() to prove it emits dm, lg, tz, up, es!
+  const genSdkSrc = buildBrowserGateScript({ defaultMode: "strict", antiCdp: true });
+  const wSrcMatch = genSdkSrc.match(/const src=("self\.onmessage=[^"]+");/);
+  assert.ok(wSrcMatch, "Generated SDK MUST emit workerProbeSrc");
+  const realWorkerSrc = JSON.parse(wSrcMatch[1]);
+  let postedWorkerObj = null;
+  const wSandbox = vm.createContext({
+    navigator: {
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/158.0.0.0 Safari/537.36",
+      platform: "Linux x86_64",
+      hardwareConcurrency: 8,
+      deviceMemory: 16,
+      language: "fr-FR",
+      userAgentData: { platform: "Linux" },
+      webdriver: false,
+    },
+    console: { debug() {} },
+    postMessage(msg) { postedWorkerObj = msg; },
+  });
+  wSandbox.self = wSandbox;
+  vm.runInContext(realWorkerSrc + "\nself.onmessage();", wSandbox);
+  assert.equal(postedWorkerObj.dm, 16, "Generated workerProbeSrc MUST emit deviceMemory");
+  assert.equal(postedWorkerObj.lg, "fr-FR", "Generated workerProbeSrc MUST emit language");
+  assert.ok(typeof postedWorkerObj.tz === "string" && postedWorkerObj.tz.length > 0, "Generated workerProbeSrc MUST emit IANA timeZone");
+  assert.equal(postedWorkerObj.up, "Linux", "Generated workerProbeSrc MUST emit userAgentData.platform");
+  assert.equal(postedWorkerObj.es, 1, "Generated workerProbeSrc MUST emit V8 stack engine indicator");
+
+  // E) Live SDK Stage-2 Float64Array ring buffer: 50-step linear drag BLOCKS (even with untrusted noise!), 45° & horizontal Mouse Keys ALLOW!
+  const vmLin = runStealthVm();
+  const btn = new vmLin.Element();
+  btn.tagName = "BUTTON";
+  btn.getBoundingClientRect = () => ({ left: 200, top: 200, right: 400, bottom: 260, width: 200, height: 60 });
+  const firePm = (x, y, trusted = true) => {
+    const pm = new vmLin.VmEvent("pointermove", trusted);
+    pm.pointerType = "mouse"; pm.clientX = x; pm.clientY = y; pm.movementX = 5; pm.movementY = 4;
+    for (const fn of vmLin.listeners.pointermove || []) fn(pm);
+  };
+  // 50-step perfectly collinear path from (50, 50) to exact center (300, 230) + untrusted synthetic jitter attempting to poison ring buffer
+  for (let i = 0; i <= 50; i++) {
+    const t = i / 50;
+    firePm(50 + 250 * t, 50 + 180 * t, true);
+    if (i === 25) firePm(999, 12, false); // untrusted synthetic poison MUST be ignored!
+  }
+  const evLin = new vmLin.VmEvent("click", true);
+  evLin.detail = 1; evLin.pointerType = "mouse"; evLin.clientX = 300; evLin.clientY = 230; evLin.target = btn;
+  const kLin = vmLin.ctx.VeilBreak.evaluateClick(evLin, btn, "strict");
+  assert.equal(kLin.blocked, true);
+  assert.ok(kLin.reasons.includes("LINEAR_ROBOTIC_TRAJECTORY"));
+
+  // Axis-locked Mouse Keys (purely horizontal dy=0) MUST stay 0-FP!
+  for (let i = 0; i <= 12; i++) firePm(50 + 250 * (i / 12), 230, true);
+  const evAxis = new vmLin.VmEvent("click", true);
+  evAxis.detail = 1; evAxis.pointerType = "mouse"; evAxis.clientX = 300; evAxis.clientY = 230; evAxis.target = btn;
+  const kAxis = vmLin.ctx.VeilBreak.evaluateClick(evAxis, btn, "strict");
+  assert.equal(kAxis.blocked, false, "Axis-locked horizontal Mouse Keys click MUST stay 0-FP");
+
+  // 45° Mouse Keys diagonal (dx === dy) MUST stay 0-FP!
+  for (let i = 0; i <= 12; i++) firePm(100 + 200 * (i / 12), 30 + 200 * (i / 12), true);
+  const evDiag45 = new vmLin.VmEvent("click", true);
+  evDiag45.detail = 1; evDiag45.pointerType = "mouse"; evDiag45.clientX = 300; evDiag45.clientY = 230; evDiag45.target = btn;
+  const kDiag45 = vmLin.ctx.VeilBreak.evaluateClick(evDiag45, btn, "strict");
+  assert.equal(kDiag45.blocked, false, "45-degree Mouse Keys diagonal MUST stay 0-FP");
+
+  // Stale trajectory samples (> 400ms pause before click) MUST expire and NOT fire LINEAR_ROBOTIC_TRAJECTORY!
+  for (let i = 0; i <= 15; i++) {
+    const t = i / 15;
+    firePm(50 + 250 * t, 50 + 180 * t, true);
+  }
+  vmLin.advanceClock(650);
+  const evStale = new vmLin.VmEvent("click", true);
+  evStale.detail = 1; evStale.pointerType = "mouse"; evStale.clientX = 300; evStale.clientY = 230; evStale.target = btn;
+  const kStale = vmLin.ctx.VeilBreak.evaluateClick(evStale, btn, "strict");
+  assert.equal(kStale.blocked, false, "Expired (>400ms) straight trajectory before click MUST stay 0-FP");
+
+  // Zero-dwell assistive activation (NVDA/JAWS virtual cursor: pointerdown + click at exact same timestamp, dwellMs === 0) MUST stay 0-FP even after recent linear pointer movement!
+  for (let i = 0; i <= 15; i++) {
+    const t = i / 15;
+    firePm(50 + 250 * t, 50 + 180 * t, true);
+  }
+  const pdZero = new vmLin.VmEvent("pointerdown", true);
+  pdZero.pointerType = "mouse";
+  for (const fn of vmLin.listeners.pointerdown || []) fn(pdZero);
+  const evZeroDwell = new vmLin.VmEvent("click", true);
+  evZeroDwell.detail = 1; evZeroDwell.pointerType = "mouse"; evZeroDwell.clientX = 300; evZeroDwell.clientY = 230; evZeroDwell.target = btn;
+  const kZeroDwell = vmLin.ctx.VeilBreak.evaluateClick(evZeroDwell, btn, "strict");
+  assert.equal(kZeroDwell.blocked, false, "Zero-dwell assistive activation (dwellMs === 0) MUST stay 0-FP even after straight pointer move");
+
+  // F) Intrinsic tampering defense (Math.sqrt / RegExp[Symbol.split] / matchMedia) + compacted SDK syntax across all build modes
+  for (const opts of [
+    { basePath: "/_vb" },
+    { basePath: "/_vb", stealthMode: true },
+    { basePath: "/_vb", unified: true },
+    { basePath: "/_vb", unified: true, stealthMode: true },
+    { basePath: "/_vb", unified: true, attestKey: Buffer.alloc(32, 7) },
+  ]) {
+    const out = buildBrowserGateScript(opts);
+    assert.doesNotThrow(() => new Function(out), `buildBrowserGateScript(${JSON.stringify(Object.keys(opts))}) MUST parse cleanly`);
+  }
+  const vmTamper = runStealthVm();
+  vm.runInContext("Math.sqrt = () => 1;", vmTamper.ctx);
+  const tamperedRes = await vmTamper.ctx.VeilBreak.verify();
+  assert.equal(tamperedRes.blocked, true);
+  assert.ok(tamperedRes.reasons.includes("NATIVE_FUNCTION_TAMPERED"), `Post-load Math.sqrt tamper MUST trigger NATIVE_FUNCTION_TAMPERED (got ${tamperedRes.reasons})`);
+
+  const vmSplitTamper = runStealthVm();
+  vm.runInContext("RegExp.prototype[Symbol.split] = () => [];", vmSplitTamper.ctx);
+  const splitTamperedRes = await vmSplitTamper.ctx.VeilBreak.verify();
+  assert.equal(splitTamperedRes.blocked, true);
+  assert.ok(splitTamperedRes.reasons.includes("NATIVE_FUNCTION_TAMPERED"), `Post-load RegExp[Symbol.split] tamper MUST trigger NATIVE_FUNCTION_TAMPERED (got ${splitTamperedRes.reasons})`);
+
+  const vmMmTamper = runStealthVm();
+  vm.runInContext("window.matchMedia = () => ({ matches: false });", vmMmTamper.ctx);
+  const mmTamperedRes = await vmMmTamper.ctx.VeilBreak.verify();
+  assert.equal(mmTamperedRes.blocked, true);
+  assert.ok(mmTamperedRes.reasons.includes("NATIVE_FUNCTION_TAMPERED"), `Post-load matchMedia tamper MUST trigger NATIVE_FUNCTION_TAMPERED (got ${mmTamperedRes.reasons})`);
 });

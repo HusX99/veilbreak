@@ -4,6 +4,7 @@ const { SECURITY_PRESETS, VALID_MODES, resolvePreset } = require("./presets.js")
 const {
   PROXY_LEAK_HEADERS,
   FLAG,
+  DEFINED_FLAG_MASK,
   decodeFlags,
   normalizeMode,
   thresholdForMode,
@@ -49,6 +50,7 @@ module.exports = {
   VALID_MODES,
   resolvePreset,
   FLAG,
+  DEFINED_FLAG_MASK,
   decodeFlags,
   normalizeMode,
   normalizePathname,

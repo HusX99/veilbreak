@@ -3,6 +3,22 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.4.0] - 2026-12-15
+
+### Added
+- Expanded VeilBreak from 15 to **20 cross-engine browser consistency invariants** (`DEFINED_FLAG_MASK = 0x1fffff`), covering driverless CDP forks (Patchright, Rebrowser, Nodriver, Zendriver), C++/anti-detect forks (CloakBrowser, Camoufox), non-Chromium/Zig/JS headless engines (Lightpanda, Linkedom, Happy-DOM), AI-agent browser runners (Stagehand, Browser-Use, Steel), and TLS impersonators:
+  - `ENGINE_IDENTITY_CONTRADICTION` (bit 16): cross-verifies claimed Blink/Gecko/WebKit UA against real CSS engine support (`-webkit-app-region`, `-moz-appearance`), `eval` native formatting, `Error.stack` dialect, `mozInnerScreenX`/`oscpu`, and SVG cubic Bezier geometry.
+  - `UA_DATA_LIE` (bit 17): cross-verifies main-realm vs. fresh-iframe `navigator.userAgentData` brands, GREASE, Chromium major version parity, OS/platform consistency, and mobile signals (exempting unfolded Android foldables and `; wv` WebViews).
+  - `MEDIA_GEOMETRY_CONTRADICTION` (bit 18): cross-verifies CSS `matchMedia` viewport width, `dppx` resolution, and pointer/hover capabilities against JS geometry (exempting pinch/browser zoom, DeX/desktop-mode, and Firefox overrides).
+  - `RUNTIME_INJECTION_LEAK` (bit 19): detects driverless/AI-agent/stealth globals, hex-patched ChromeDriver `$cdc_`/`$wdc_` keys, and webdriver DOM attributes without flagging legitimate Electron/CEF apps.
+  - `HARDWARE_SPEC_LIE` (bit 20): validates `deviceMemory` buckets, `hardwareConcurrency`, UTC `Intl` vs. `getTimezoneOffset()` parity, and cross-vendor/cross-OS WebGL GPU coherence (exempting Windows ARM Adreno, Intel Mac NVIDIA, and Android Shield Tegra).
+- Expanded Web Worker cross-realm consistency (`WORKER_REALM_CONTRADICTION`) to compare `deviceMemory`, primary language, IANA timezone, `userAgentData.platform`, JS engine stack format, and Worker-only CDP (`Runtime.enable`), while preserving 0-FP on Android Desktop-Site and iPadOS Desktop-Mode.
+- Added `LINEAR_ROBOTIC_TRAJECTORY` to Stage-2 click kinematics using a zero-allocation `Float64Array` 48-point trusted-event ring buffer with horizontal, vertical, and 45-degree accessibility Mouse Keys exemptions.
+- Added server-side `SEC_CH_UA_VERSION_LIE` (`+4`) and word-bounded stealth/AI-crawler UA & `x-steel-browser-` header detection (`src/probes.js`, `src/middleware.js`).
+
+### Changed
+- Upgraded `compactGeneratedJs()` to a whole-source JS tokenizer, added intrinsic tampering verification for `Math.sqrt`, `RegExp.prototype[Symbol.split]`, `matchMedia`, `CSS.supports`, and `SVGPathElement`, parallelized `OfflineAudioContext` and `permissions.query` probes, and upgraded startup precomputed `gate.js` Brotli compression to quality 10 text mode (`>3x` ratio).
+
 ## [2.3.7] - 2026-12-11
 
 ### Added

@@ -6,7 +6,7 @@
 name: "veilbreak"
 arch: "all"
 platform: "linux"
-version: "2.3.7"
+version: "2.4.0"
 release: "1"
 section: "net"
 priority: "optional"

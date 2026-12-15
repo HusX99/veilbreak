@@ -107,6 +107,7 @@ export interface VeilBreakCdpStatus {
   readonly active: boolean;
   readonly runtimeEnable: boolean;
   readonly automationGlobals: boolean;
+  readonly runtimeInjection: boolean;
   readonly webdriver: boolean;
   readonly consoleTampered: boolean;
 }

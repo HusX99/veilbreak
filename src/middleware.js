@@ -6,6 +6,7 @@ const https = require("node:https");
 const zlib = require("node:zlib");
 const {
   PROXY_LEAK_HEADERS,
+  DEFINED_FLAG_MASK,
   normalizeMode,
   resolvePreset,
   verifyAttestation,
@@ -803,19 +804,41 @@ function createVeilBreakMiddleware(options = {}) {
       const sriVal = `sha384-${crypto.createHash("sha384").update(buf).digest("base64")}`;
       const ver = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
       const verQueryRe = new RegExp(`(?:^|&)v=${ver}(?:&|$)`);
-      _gateAsset = { js, buf, sri: sriVal, version: ver, verQueryRe, br: null, gz: null };
+      _gateAsset = { js, buf, sri: sriVal, version: ver, verQueryRe, br: null, brPromise: null, gz: null };
     }
     return _gateAsset;
   };
   if (!options._lazyGateScript) ensureGateAsset();
-  const pickGateJsEncoding = (req) => {
+  const pickGateJsEncoding = async (req) => {
     const ga = ensureGateAsset();
     const ae = String(req?.headers?.["accept-encoding"] || "").toLowerCase();
     if (/\bbr\b(?!\s*;\s*q\s*=\s*0(?:\.0+)?(?![.\d]))/.test(ae)) {
       if (!ga.br) {
-        ga.br = zlib.brotliCompressSync(ga.buf, {
-          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 },
-        });
+        if (!ga.brPromise) {
+          ga.brPromise = new Promise((resolve, reject) => {
+            zlib.brotliCompress(
+              ga.buf,
+              {
+                params: {
+                  [zlib.constants.BROTLI_PARAM_QUALITY]: 10,
+                  [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+                },
+              },
+              (err, out) => (err ? reject(err) : resolve(out))
+            );
+          }).then(
+            (out) => {
+              ga.br = out;
+              ga.brPromise = null;
+              return out;
+            },
+            (err) => {
+              ga.brPromise = null;
+              throw err;
+            }
+          );
+        }
+        await ga.brPromise;
       }
       return { buf: ga.br, enc: "br", etag: `"${ga.version}-br"` };
     }
@@ -1040,7 +1063,7 @@ function createVeilBreakMiddleware(options = {}) {
           : hasMatchingVer
             ? "public, max-age=31536000, immutable, no-transform"
             : "public, no-cache, no-transform";
-      const asset = pickGateJsEncoding(req);
+      const asset = await pickGateJsEncoding(req);
       const inm = String(req.headers["if-none-match"] || "").trim();
       const inmMatches =
         Boolean(inm) &&
@@ -1388,7 +1411,7 @@ function createVeilBreakMiddleware(options = {}) {
         attest.s <= 10_000 &&
         Number.isInteger(attest.f) &&
         attest.f >= 0 &&
-        attest.f <= 0xffff;
+        attest.f <= DEFINED_FLAG_MASK;
       const nonceShapeOk = /^[A-Za-z0-9_-]{8,64}$/.test(nonce);
       if (overrideTargetsProtected || !attShapeOk || !nonceShapeOk) {
         skipStoreLookup = true;
@@ -1483,12 +1506,16 @@ function createVeilBreakMiddleware(options = {}) {
             r === "BROWSER_WITNESS_MISMATCH" ||
             r === "STEALTH_BROWSER_DETECTED" ||
             r === "CDP_OR_AUTOMATION_DETECTED" ||
+            r === "WEBDRIVER_FLAG" ||
+            r === "AUTOMATION_GLOBAL_ARTIFACT" ||
             r === "CDP_RUNTIME_ENABLE" ||
             r === "CDP_ACTIVE_DENIED" ||
             r === "HEADLESS_SOFTWARE_WEBGL" ||
             r === "NATIVE_FUNCTION_TAMPERED" ||
             r === "WORKER_REALM_CONTRADICTION" ||
-            r === "VIEWPORT_GEOMETRY_IMPOSSIBILITY"
+            r === "VIEWPORT_GEOMETRY_IMPOSSIBILITY" ||
+            r === "ENGINE_IDENTITY_CONTRADICTION" ||
+            r === "UA_DATA_LIE"
         );
         rateLimiter.recordFailure({
           ip: reqClientIp || resolveClientIp(req, trustedProxies, expressTrustsProxy, remoteInTrustedProxies),

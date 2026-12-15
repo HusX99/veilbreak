@@ -18,11 +18,17 @@ export interface VeilBreakFlags {
   readonly ENGINE_COHERENCE_LIE: number;
   readonly SYNTHETIC_INTERACTION: number;
   readonly CDP_SOFT_RENDERER: number;
+  readonly ENGINE_IDENTITY_CONTRADICTION: number;
+  readonly UA_DATA_LIE: number;
+  readonly MEDIA_GEOMETRY_CONTRADICTION: number;
+  readonly RUNTIME_INJECTION_LEAK: number;
+  readonly HARDWARE_SPEC_LIE: number;
 }
 
 export const PROXY_LEAK_HEADERS: readonly string[];
 export const CLEAN_ASCII_PATH_RE: RegExp;
 export const FLAG: Readonly<VeilBreakFlags>;
+export const DEFINED_FLAG_MASK: number;
 
 export interface VeilBreakInteraction {
   isTrusted?: boolean;
@@ -32,6 +38,7 @@ export interface VeilBreakInteraction {
   zeroMoveCount?: number;
   dwellMs?: number;
   hitExactCenter?: boolean;
+  linearTrajectory?: boolean;
 }
 
 export interface VeilBreakTelemetry {
@@ -55,6 +62,11 @@ export interface VeilBreakTelemetry {
   osFontLie?: boolean;
   viewportGeometryImpossibility?: boolean;
   engineCoherenceLie?: boolean;
+  engineIdentityContradiction?: boolean;
+  uaDataLie?: boolean;
+  mediaGeometryContradiction?: boolean;
+  runtimeInjectionLeak?: boolean;
+  hardwareSpecLie?: boolean;
   platform?: string;
   interaction?: VeilBreakInteraction;
 }
@@ -107,6 +119,8 @@ export interface VeilBreakHeaderEvaluation {
   uaLinux: boolean;
   uaWin: boolean;
   uaMac: boolean;
+  uaIos: boolean;
+  uaAnd: boolean;
   secChPlat: string;
 }
 

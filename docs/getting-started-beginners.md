@@ -40,7 +40,7 @@ When run as a reverse proxy (`protect`), VeilBreak injects `/__veilbreak/gate.js
    node bin/veilbreak.js demo --port 8089 --mode strict
    ```
    *(Pass `--no-anti-cdp` if you want to keep DevTools open while testing.)*
-2. Open `http://127.0.0.1:8089/__veilbreak/playground` in regular Chrome or Firefox (with DevTools closed). All 15 checks should show `CLEAN` (`score = 0`), `<veil-break>` mounts cleanly, and **Verify Protected Action** returns `200 OK`.
+2. Open `http://127.0.0.1:8089/__veilbreak/playground` in regular Chrome or Firefox (with DevTools closed). All 20 checks should show `CLEAN` (`score = 0`), `<veil-break>` mounts cleanly, and **Verify Protected Action** returns `200 OK`.
 3. Try `curl http://127.0.0.1:8089/api/secret` or open the same URL from Playwright, Puppeteer, CloakBrowser, or Camoufox to see the triggered checks and `403` response in real time.
 
 ## 3. Safe production rollout checklist

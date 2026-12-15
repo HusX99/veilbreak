@@ -27,9 +27,9 @@ function encodeXorKeyParts(keyBuf) {
 
 const pkgVersion = (() => {
   try {
-    return require("../package.json").version || "2.3.7";
+    return require("../package.json").version || "2.4.0";
   } catch {
-    return "2.3.7";
+    return "2.4.0";
   }
 })();
 
@@ -50,33 +50,278 @@ function escapeInlineJson(obj) {
 }
 
 function compactGeneratedJs(src) {
-  const lines = String(src || "").split("\n");
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    let trimmed = lines[i].trim();
-    if (!trimmed || trimmed.startsWith("//")) continue;
-    if (!/['"`\/]/.test(trimmed) && !trimmed.includes("POLICY_LOCKED")) {
-      trimmed = trimmed
-        .replace(/ (===|!==|==|!=|<=|>=|=>|\+=|-=|=|\?|:|<|>) /g, "$1")
-        .replace(/([,;]) /g, "$1")
-        .replace(/\) \{/g, "){")
-        .replace(/\} else \{/g, "}else{")
-        .replace(/\bif \(/g, "if(");
-      if (!trimmed.includes("allowDevTools") && !trimmed.includes("cleanRfpPlaceholder")) {
-        trimmed = trimmed.replace(/ (&&|\|\|) /g, "$1");
+  const s = String(src || "");
+  const n = s.length;
+  const keepLines = [
+    "const POLICY_LOCKED =",
+    's === "observe"',
+    'redirGetHdr === "1" ||',
+    'error === "VEILBREAK_DENIED"',
+    "!details.cdpRuntimeEnable || allowDevTools",
+    "!deterministicPrivacyFarble && !cleanRfpPlaceholder",
+    'mode: hasAtt ? "same-origin" : "cors"',
+    'endDispatch(self, meta, opId, "load"',
+    '[RegExp.prototype.test, "test"]',
+    '[createElFn, "createElement"]',
+    '[appendFn, "appendChild"]',
+    'if (hk.toLowerCase().startsWith("x-vb-")) continue;',
+    "forceCdp: needFreshCdp",
+  ];
+  const isIdentStart = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+  const isIdentPart = (c) => isIdentStart(c) || (c >= 48 && c <= 57);
+  const regexAllowedAfterKw = new Set([
+    "return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "yield", "await", "else",
+  ]);
+  const controlParenKw = new Set(["if", "while", "for", "with"]);
+  const joinBraceKwRe = /^(?:else|catch|finally)(?![A-Za-z0-9_$])/;
+  const isKeepLine = (txt) => {
+    for (let k = 0; k < keepLines.length; k++) if (txt.includes(keepLines[k])) return true;
+    return false;
+  };
+
+  const out = []; // { text, keep, multiLineTmpl }
+  let cur = "";
+  let curLastType = "";
+  let curMultiTmpl = false;
+  let prevSigType = "punct"; // "ident" | "num" | "str" | "close" | "punct"
+  let prevSigVal = "";
+  const parenStack = []; // true if "(" followed if/while/for/with
+  const tmplStack = []; // brace depth inside active template `${...}` expressions
+
+  const pushTok = (tok, tokType) => {
+    if (!tok) return;
+    if (cur.length > 0 && !curMultiTmpl) {
+      const prev = cur.charCodeAt(cur.length - 1);
+      const next = tok.charCodeAt(0);
+      const needSpace =
+        (isIdentPart(prev) && isIdentPart(next)) ||
+        (prev === 43 && next === 43) ||
+        (prev === 45 && next === 45) ||
+        (prev === 47 && (next === 47 || next === 42)) ||
+        (curLastType === "num" && next === 46) ||
+        (prev === 60 && next === 33) ||
+        (prev === 33 && next === 45) ||
+        (isIdentPart(prev) && next === 47) ||
+        (prev === 47 && isIdentPart(next));
+      if (needSpace) cur += " ";
+    }
+    cur += tok;
+    curLastType = tokType;
+  };
+
+  const flushLine = () => {
+    const res = curMultiTmpl ? cur : cur.trim();
+    const wasMulti = curMultiTmpl;
+    cur = "";
+    curLastType = "";
+    curMultiTmpl = false;
+    if (!res) return;
+    if (!wasMulti && out.length > 0) {
+      const prevObj = out[out.length - 1];
+      const prev = prevObj.text;
+      if (!prevObj.keep && !prevObj.multiLineTmpl && prev.length + res.length < 16000) {
+        const last = prev[prev.length - 1];
+        const joinBrace =
+          last === "}" &&
+          (joinBraceKwRe.test(res) || res[0] === ")" || res[0] === "]" || res[0] === "," || res[0] === ";");
+        if (
+          last === ";" || last === "{" || last === "," || last === "(" || last === "[" ||
+          last === ":" || last === "?" || last === "=" ||
+          prev.endsWith("&&") || prev.endsWith("||") || prev.endsWith("=>") || joinBrace
+        ) {
+          prevObj.text = prev + res;
+          return;
+        }
       }
     }
-    out.push(trimmed);
+    out.push({ text: res, keep: false, multiLineTmpl: wasMulti });
+  };
+
+  let i = 0;
+  let atLineStart = true;
+  while (i < n) {
+    if (atLineStart && tmplStack.length === 0) {
+      let eol = s.indexOf("\n", i);
+      if (eol < 0) eol = n;
+      const rawLine = s.slice(i, eol).trim();
+      if (rawLine && !rawLine.startsWith("//") && !rawLine.startsWith("/*") && isKeepLine(rawLine)) {
+        flushLine();
+        out.push({ text: rawLine, keep: true, multiLineTmpl: false });
+        const lastCh = rawLine[rawLine.length - 1];
+        prevSigType = lastCh === ")" || lastCh === "]" ? "close" : "punct";
+        prevSigVal = lastCh;
+        i = eol < n ? eol + 1 : n;
+        atLineStart = true;
+        continue;
+      }
+      atLineStart = false;
+    }
+
+    const ch = s.charCodeAt(i);
+    if (ch === 10 || ch === 13) {
+      flushLine();
+      if (ch === 13 && i + 1 < n && s.charCodeAt(i + 1) === 10) i += 2;
+      else i++;
+      atLineStart = true;
+      continue;
+    }
+    if (ch === 32 || ch === 9) { i++; continue; }
+
+    // Line comment
+    if (ch === 47 && i + 1 < n && s.charCodeAt(i + 1) === 47) {
+      i += 2;
+      while (i < n && s.charCodeAt(i) !== 10 && s.charCodeAt(i) !== 13) i++;
+      continue;
+    }
+    // Block comment (supports multi-line)
+    if (ch === 47 && i + 1 < n && s.charCodeAt(i + 1) === 42) {
+      const end = s.indexOf("*/", i + 2);
+      i = end >= 0 ? end + 2 : n;
+      continue;
+    }
+    // Single or double-quoted string
+    if (ch === 34 || ch === 39) {
+      const q = ch, start = i++;
+      while (i < n) {
+        const c = s.charCodeAt(i++);
+        if (c === 92 && i < n) { i++; continue; }
+        if (c === q || c === 10 || c === 13) break;
+      }
+      pushTok(s.slice(start, i), "str");
+      prevSigType = "str";
+      prevSigVal = "";
+      continue;
+    }
+    // Template literal (`...${...}...`)
+    if (ch === 96) {
+      const start = i++;
+      let hasNl = false;
+      while (i < n) {
+        const c = s.charCodeAt(i++);
+        if (c === 92 && i < n) { if (s.charCodeAt(i) === 10) hasNl = true; i++; continue; }
+        if (c === 10) hasNl = true;
+        if (c === 36 && i < n && s.charCodeAt(i) === 123) {
+          i++;
+          tmplStack.push(0);
+          break;
+        }
+        if (c === 96) break;
+      }
+      if (hasNl) curMultiTmpl = true;
+      pushTok(s.slice(start, i), "str");
+      if (tmplStack.length > 0) { prevSigType = "punct"; prevSigVal = "${"; }
+      else { prevSigType = "str"; prevSigVal = ""; }
+      continue;
+    }
+    // Resume template literal after closing `}` of `${...}`
+    if (ch === 125 && tmplStack.length > 0 && tmplStack[tmplStack.length - 1] === 0) {
+      tmplStack.pop();
+      const start = i++;
+      let hasNl = false;
+      while (i < n) {
+        const c = s.charCodeAt(i++);
+        if (c === 92 && i < n) { if (s.charCodeAt(i) === 10) hasNl = true; i++; continue; }
+        if (c === 10) hasNl = true;
+        if (c === 36 && i < n && s.charCodeAt(i) === 123) {
+          i++;
+          tmplStack.push(0);
+          break;
+        }
+        if (c === 96) break;
+      }
+      if (hasNl) curMultiTmpl = true;
+      cur += s.slice(start, i);
+      curLastType = "str";
+      if (tmplStack.length > 0) { prevSigType = "punct"; prevSigVal = "${"; }
+      else { prevSigType = "str"; prevSigVal = ""; }
+      continue;
+    }
+    // Regex literal vs division operator
+    if (ch === 47) {
+      const canBeRegex =
+        prevSigType === "punct" ||
+        (prevSigType === "ident" && regexAllowedAfterKw.has(prevSigVal));
+      if (canBeRegex) {
+        const start = i++;
+        let inClass = false;
+        while (i < n) {
+          const c = s.charCodeAt(i++);
+          if (c === 92 && i < n) { i++; continue; }
+          if (c === 91) { inClass = true; continue; }
+          if (c === 93) { inClass = false; continue; }
+          if (c === 47 && !inClass) break;
+          if (c === 10 || c === 13) break;
+        }
+        while (i < n && isIdentPart(s.charCodeAt(i))) i++;
+        pushTok(s.slice(start, i), "regex");
+        prevSigType = "close";
+        prevSigVal = "/";
+        continue;
+      }
+    }
+    // Identifier
+    if (isIdentStart(ch)) {
+      const start = i++;
+      while (i < n && isIdentPart(s.charCodeAt(i))) i++;
+      const ident = s.slice(start, i);
+      pushTok(ident, "ident");
+      prevSigType = "ident";
+      prevSigVal = ident;
+      continue;
+    }
+    // Number (including hex/bin/oct/float/exp/BigInt)
+    if ((ch >= 48 && ch <= 57) || (ch === 46 && i + 1 < n && s.charCodeAt(i + 1) >= 48 && s.charCodeAt(i + 1) <= 57)) {
+      const start = i++;
+      while (i < n) {
+        const c = s.charCodeAt(i);
+        if (isIdentPart(c) || c === 46) {
+          i++;
+          if ((c === 101 || c === 69) && i < n && (s.charCodeAt(i) === 43 || s.charCodeAt(i) === 45)) i++;
+        } else break;
+      }
+      pushTok(s.slice(start, i), "num");
+      prevSigType = "num";
+      prevSigVal = "";
+      continue;
+    }
+    // ++ / -- (postfix is "close" so `a++ / 2` is division, not regex!)
+    if ((ch === 43 || ch === 45) && i + 1 < n && s.charCodeAt(i + 1) === ch) {
+      const op = ch === 43 ? "++" : "--";
+      i += 2;
+      pushTok(op, "punct");
+      prevSigType = prevSigType === "ident" || prevSigType === "close" ? "close" : "punct";
+      prevSigVal = op;
+      continue;
+    }
+    // Single punctuation
+    const p = s[i++];
+    if (p === "{" && tmplStack.length > 0) tmplStack[tmplStack.length - 1]++;
+    else if (p === "}" && tmplStack.length > 0) tmplStack[tmplStack.length - 1]--;
+    if (p === "(") parenStack.push(prevSigType === "ident" && controlParenKw.has(prevSigVal));
+    pushTok(p, "punct");
+    if (p === ")") {
+      const isCtrl = parenStack.length > 0 ? parenStack.pop() : false;
+      prevSigType = isCtrl ? "punct" : "close";
+      prevSigVal = p;
+    } else if (p === "]") {
+      prevSigType = "close";
+      prevSigVal = p;
+    } else {
+      prevSigType = "punct";
+      prevSigVal = p;
+    }
   }
-  return out.join("\n");
+  flushLine();
+  return out.map((o) => o.text).join("\n");
 }
 
 /**
  * Generates the zero-dependency VeilBreak browser SDK (`/__veilbreak/gate.js`):
- *   1. 15 cross-engine physics, graphics, audio, cross-realm, prototype,
- *      geometry, headless-software-WebGL, and engine-coherence invariants across Chromium & Gecko engines.
+ *   1. 20 cross-engine physics, graphics, audio, cross-realm, prototype,
+ *      geometry, headless-software-WebGL, engine-identity, Client Hints,
+ *      runtime-injection, and hardware-spec invariants across Chromium, Gecko & WebKit engines.
  *   2. Stage-2 Biomechanical Interaction Kinematics Guard (WeakMap-cached per event
- *      so capture-phase tracking never blinds explicit `evaluateClick()` calls).
+ *      with linear robotic trajectory detection so capture-phase tracking never blinds explicit `evaluateClick()` calls).
  *   3. `<veil-break mode="strict">...</veil-break>` closed Shadow DOM Web Component (React 18 reconnect-safe).
  *   4. Automatic `fetch()` AND `XMLHttpRequest` instrumentation with per-ticket SHA-256 PoW
  *      + method/path-bound `VB_ATTEST_V2` telemetry envelope.
@@ -117,7 +362,7 @@ function buildBrowserGateScript({
   const _attestKeyParts = _attestKeyBuf ? encodeXorKeyParts(_attestKeyBuf) : null;
   const needFullPathAndPow = !unified || Boolean(includeTicketPow);
   const workerProbeSrc =
-    "self.onmessage=()=>{const o={ua:navigator.userAgent,pl:navigator.platform,hw:navigator.hardwareConcurrency,wd:Boolean(navigator.webdriver),oc:1,wr:'',cdp:0,sd:1};try{let t=0;const p=Object.getOwnPropertyDescriptor(Error,'prepareStackTrace');if(!p||(p.writable&&!p.get&&!p.set)){const v=p?Error.prepareStackTrace:void 0;try{Error.prepareStackTrace=()=>{t=1;return '';};console.debug(new Error('p'));}finally{try{if(p)Error.prepareStackTrace=v;else delete Error.prepareStackTrace;}catch(_){}}}o.cdp=t;}catch(_){}try{const d=typeof SubtleCrypto!=='undefined'&&SubtleCrypto.prototype&&SubtleCrypto.prototype.decrypt;if(typeof d==='function')o.sd=('prototype' in d)||!/^function\\s+decrypt\\s*\\(\\s*\\)\\s*\\{\\s*\\[native code\\]\\s*\\}$/.test(Function.prototype.toString.call(d))?0:1;}catch(_){}try{if(typeof OffscreenCanvas!=='undefined'){const c=new OffscreenCanvas(32,32),x=c.getContext('2d');if(x){x.fillStyle='#808080';x.fillRect(0,0,32,32);const d=x.getImageData(0,0,32,32).data,u=Object.create(null);let n=0;for(let i=0;i<d.length;i+=4){const k=(d[i]<<16)|(d[i+1]<<8)|d[i+2];if(!u[k]){u[k]=1;n++;}}o.oc=n;}const g=new OffscreenCanvas(32,32).getContext('webgl2')||new OffscreenCanvas(32,32).getContext('webgl');if(g){const db=g.getExtension('WEBGL_debug_renderer_info');if(db)o.wr=String(g.getParameter(db.UNMASKED_RENDERER_WEBGL)||'');const lc=g.getExtension('WEBGL_lose_context');if(lc)lc.loseContext();}}}catch(_){}postMessage(o);};";
+    "self.onmessage=()=>{const n=navigator,E=Error,S=String,o={ua:n.userAgent,pl:n.platform,hw:n.hardwareConcurrency,dm:typeof n.deviceMemory==='number'?n.deviceMemory:0,lg:S(n.language||''),tz:'',up:'',es:-1,wd:!!n.webdriver,oc:1,wr:'',cdp:0,sd:1};try{o.tz=S(Intl.DateTimeFormat().resolvedOptions().timeZone||'');}catch(_){}try{if(n.userAgentData?.platform)o.up=S(n.userAgentData.platform);}catch(_){}try{const s=S(new E('x').stack||'').slice(0,4096);o.es=/\\n[ \\t]+at /.test(s)?1:(s.indexOf('@')>=0?0:-1);}catch(_){}try{let t=0;const p=Object.getOwnPropertyDescriptor(E,'prepareStackTrace');if(!p||(p.writable&&!p.get&&!p.set)){const v=p?E.prepareStackTrace:void 0;try{E.prepareStackTrace=()=>{t=1;return '';};console.debug(new E('p'));}finally{try{if(p)E.prepareStackTrace=v;else delete E.prepareStackTrace;}catch(_){}}}o.cdp=t;}catch(_){}try{const d=typeof SubtleCrypto!=='undefined'&&SubtleCrypto.prototype?.decrypt;if(typeof d==='function')o.sd=('prototype' in d)||!/^function\\s+decrypt\\s*\\(\\s*\\)\\s*\\{\\s*\\[native code\\]\\s*\\}$/.test(Function.prototype.toString.call(d))?0:1;}catch(_){}try{if(typeof OffscreenCanvas!=='undefined'){const O=OffscreenCanvas,x=new O(32,32).getContext('2d');if(x){x.fillStyle='#808080';x.fillRect(0,0,32,32);const d=x.getImageData(0,0,32,32).data,u=Object.create(null);let k=0;for(let i=0;i<d.length;i+=4){const v=(d[i]<<16)|(d[i+1]<<8)|d[i+2];if(!u[v]){u[v]=1;k++;}}o.oc=k;}const c2=new O(32,32),g=c2.getContext('webgl2')||c2.getContext('webgl');if(g){try{const db=g.getExtension('WEBGL_debug_renderer_info');if(db)o.wr=S(g.getParameter(db.UNMASKED_RENDERER_WEBGL)||'');}finally{try{g.getExtension('WEBGL_lose_context')?.loseContext();}catch(_){}}}}}catch(_){}postMessage(o);};";
   const omitFallbackSha256 = Boolean(unified && embedded && !needFullPathAndPow);
   const rules = serializeRulesForScript(
     Array.isArray(protectedRules) && protectedRules.length > 0 ? protectedRules : protectedPaths
@@ -276,42 +521,22 @@ function buildBrowserGateScript({
   const _isEmbeddedUnified = typeof __VB_PRIVATE_REGISTER__ === "function";
 
   // Capture native intrinsics, constructors, prototypes & well-known Symbols at load time before any page/console code can tamper with them
-  const _Ob = Object;
-  const _oP = _Ob.prototype;
-  const _Array = Array;
-  const _qn = _Array.prototype;
-  const _ql = RegExp;
-  const _rxP = _ql.prototype;
-  const _qc = Function;
-  const _fP = _qc.prototype;
-  const _qm = Reflect;
-  const _Date = Date;
-  const _Math = Math;
-  const _JSON = JSON;
-  const _Sy = typeof Symbol === "function" ? Symbol : null;
-  const _sSp = _Sy ? _Sy.species : null;
-  const _sR = _Sy ? _Sy.replace : null;
-  const _qd = _Sy ? _Sy.split : null;
-  const _qe = _Sy ? _Sy.match : null;
-  const _St = String;
-  const _U8 = Uint8Array;
-  const _I32 = Int32Array;
-  const _DV = DataView;
-  const _mA = _Math.abs;
-  const _mF = _Math.floor;
-  const _mR = _Math.round;
-  const _mMn = _Math.min;
-  const _mMx = _Math.max;
-  const _mC = _Math.ceil;
-  const _mZ = _Math.clz32;
-  const _Ev = typeof Event === "function" ? Event : null;
-  const _reflectApply = _qm.apply, _ra = _reflectApply, _isF = (v) => typeof v === "function", _isS = (v) => typeof v === "string", _isN = (v) => typeof v === "number";
-  const _fnCall = _fP.call;
-  const _fnApply = _fP.apply;
-  const _qt = _fP.bind;
-  const _hO = _oP.hasOwnProperty;
-  const _dp = _Ob.defineProperty;
-  const _oc = _Ob.create;
+  const _G = typeof globalThis !== "undefined" ? globalThis : window, _wn = window, _B = Boolean, _nv = navigator, _dc = document;
+  let _U;
+  const _Ob = Object, _oP = _Ob.prototype, _Array = Array, _qn = _Array.prototype,
+    _ql = RegExp, _rxP = _ql.prototype, _qc = Function, _fP = _qc.prototype,
+    _qm = Reflect, _Date = Date, _Math = Math, _JSON = JSON,
+    _St = String, _U8 = Uint8Array, _I32 = Int32Array, _F64 = Float64Array, _DV = DataView,
+    _mA = _Math.abs, _mF = _Math.floor, _mR = _Math.round, _mMn = _Math.min, _mMx = _Math.max, _mC = _Math.ceil, _mZ = _Math.clz32, _mSq = _Math.sqrt,
+    _nIF = Number.isFinite, _nII = Number.isInteger,
+    _reflectApply = _qm.apply, _ra = _reflectApply,
+    _isF = (v) => typeof v === "function", _isS = (v) => typeof v === "string", _isN = (v) => typeof v === "number",
+    _gC = (k) => { const v = _G[k]; return _isF(v) ? v : null; },
+    _Sy = _gC("Symbol"), _sSp = _Sy ? _Sy.species : null, _sR = _Sy ? _Sy.replace : null, _qd = _Sy ? _Sy.split : null, _qe = _Sy ? _Sy.match : null,
+    _Ev = _gC("Event"),
+    _fnCall = _fP.call, _fnApply = _fP.apply, _qt = _fP.bind,
+    _hO = _oP.hasOwnProperty, _dp = _Ob.defineProperty, _oc = _Ob.create,
+    _gopn = _Ob.getOwnPropertyNames, _gopd = _Ob.getOwnPropertyDescriptor, _gP = _Ob.getPrototypeOf, _of = _Ob.freeze, _q6 = _Ob.isFrozen;
   const _dD = (obj, k, val, writable, configurable, enumerable) => {
     const d = _oc(null);
     d.value = val;
@@ -326,11 +551,6 @@ function buildBrowserGateScript({
     if (configurable !== undefined) d.configurable = configurable;
     return _dp(obj, k, d);
   };
-  const _gopn = _Ob.getOwnPropertyNames;
-  const _gopd = _Ob.getOwnPropertyDescriptor;
-  const _gP = _Ob.getPrototypeOf;
-  const _of = _Ob.freeze;
-  const _q6 = _Ob.isFrozen;
   const _hZL = Boolean(window.Zone && (_isF(window.Zone) || typeof window.Zone === "object") && window.Zone.current && typeof window.Zone.current === "object");
   const _v4 = () => (typeof window !== "undefined" && _isS(window.__Zone_symbol_prefix) && window.__Zone_symbol_prefix ? window.__Zone_symbol_prefix : "__zone_symbol__");
   const zSm = (name) => _v4() + name;
@@ -353,142 +573,69 @@ function buildBrowserGateScript({
   const _pSG = _sSp ? (_gopd(_NP, _sSp)?.get || null) : null;
   const _sT = _hZL && typeof setTimeout === "function" ? setTimeout : null;
   const _v5 = _hZL && typeof clearTimeout === "function" ? clearTimeout : null;
-  const _setTimeout = _rZO(window, "setTimeout") || (typeof setTimeout === "function" ? setTimeout : null);
-  const _cT = _rZO(window, "clearTimeout") || (typeof clearTimeout === "function" ? clearTimeout : null);
-  const _Et = typeof EventTarget === "function" ? EventTarget : null;
-  const _eP = _Et && _Et.prototype ? _Et.prototype : null;
-  const _wET = Boolean(_Et && window instanceof _Et);
-  const _addEventListener =
-    _rZO(_eP, "addEventListener") ||
-    (_wET && _eP && _isF(_eP.addEventListener)
-      ? _eP.addEventListener
-      : (_isF(window.addEventListener) ? window.addEventListener : null));
-  const _q3 = (target, ev, fn, opts) => {
-    if (!target) return;
-    if (_addEventListener && (_wET || target === window)) {
-      try { _ra(_addEventListener, target, [ev, fn, opts]); return; } catch {}
-    }
-    if (_isF(target.addEventListener)) target.addEventListener(ev, fn, opts);
+  const _sTo = _rZO(_wn, "setTimeout") || (typeof setTimeout === "function" ? setTimeout : null);
+  const _cT = _rZO(_wn, "clearTimeout") || (typeof clearTimeout === "function" ? clearTimeout : null);
+  const _Et = _gC("EventTarget"), _eP = _Et?.prototype || null, _wET = _B(_Et && _wn instanceof _Et);
+  const _aEL = _rZO(_eP, "addEventListener") || (_wET && _eP && _isF(_eP.addEventListener) ? _eP.addEventListener : (_isF(_wn.addEventListener) ? _wn.addEventListener : null));
+  const _q3 = (t, ev, fn, opts) => {
+    if (!t) return;
+    if (_aEL && (_wET || t === _wn)) { try { _ra(_aEL, t, [ev, fn, opts]); return; } catch {} }
+    if (_isF(t.addEventListener)) t.addEventListener(ev, fn, opts);
   };
-  const _qs = _rxP.test;
-  const _rE = _rxP.exec;
-  const _rSR = _sR ? _rxP[_sR] : null;
-  const _sP = _gP("");
-  const _sLo = _sP.toLowerCase;
-  const _sUp = _sP.toUpperCase;
-  const _sSW = _sP.startsWith;
-  const _sEW = _sP.endsWith;
-  const _sTr = _sP.trim;
-  const _sSp2 = _sP.split;
-  const _sRp = _sP.replace;
-  const _sSl = _sP.slice;
-  const _sIn = _sP.includes;
-  const _sIx = _sP.indexOf;
-  const _sCC = _sP.charCodeAt;
-  const _sCA = _sP.charAt;
+  const _qs=_rxP.test,_rE=_rxP.exec,_rSR=_sR?_rxP[_sR]:null,_rSS=_qd?_rxP[_qd]:null,_sP=_gP(""),_sLo=_sP.toLowerCase,_sUp=_sP.toUpperCase,_sSW=_sP.startsWith,_sEW=_sP.endsWith,_sTr=_sP.trim,_sSp2=_sP.split,_sRp=_sP.replace,_sSl=_sP.slice,_sIn=_sP.includes,_sIx=_sP.indexOf,_sCC=_sP.charCodeAt,_sCA=_sP.charAt;
   const rxTest = (re, s) => _ra(_rE, re, [s]) !== null;
+  const _lo = (s) => _ra(_sLo, s, []), _tr = (s) => _ra(_sTr, s, []), _sw = (s, p) => _ra(_sSW, s, [p]), _ew = (s, p) => _ra(_sEW, s, [p]), _sl = (s, a, b) => _ra(_sSl, s, b !== _U ? [a, b] : [a]);
+  const _pLg = (raw) => {
+    const s = _St(raw || ""), d1 = _ra(_sIx, s, ["-"]), d2 = _ra(_sIx, s, ["_"]), c = d1 >= 0 && d2 >= 0 ? _mMn(d1, d2) : (d1 >= 0 ? d1 : d2);
+    return _lo(c >= 0 ? _sl(s, 0, c) : s);
+  };
+  const _sEn = (raw) => {
+    if (!raw) return -1;
+    const sl = _sl(raw, 0, 4096);
+    if (rxTest(/\\n[ \\t]+at /, sl)) return 1;
+    return _ra(_sIx, sl, ["@"]) >= 0 ? 0 : -1;
+  };
   const stripPipes = (raw) => {
     const s = _St(raw || "");
     if (_ra(_sIx, s, ["|"]) < 0) return s;
     let out = "";
-    for (let i = 0; i < s.length; i++) {
-      if (_ra(_sCC, s, [i]) !== 124) out += _ra(_sCA, s, [i]);
-    }
+    for (let i = 0; i < s.length; i++) if (_ra(_sCC, s, [i]) !== 124) out += _ra(_sCA, s, [i]);
     return out;
   };
   const sQH = (raw) => {
-    const s = _St(raw || "");
-    const h = _ra(_sIx, s, ["#"]);
-    const noHash = h >= 0 ? _ra(_sSl, s, [0, h]) : s;
-    const q = _ra(_sIx, noHash, ["?"]);
-    return q >= 0 ? _ra(_sSl, noHash, [0, q]) : noHash;
+    const s = _St(raw || ""), h = _ra(_sIx, s, ["#"]), a = h >= 0 ? _sl(s, 0, h) : s, q = _ra(_sIx, a, ["?"]);
+    return q >= 0 ? _sl(a, 0, q) : a;
   };
-  const _mp = (p, k) => (p && typeof p[k] === "function" ? p[k] : null);
-  const _gp = (p, k) => (p ? (_gopd(p, k)?.get || null) : null);
-  const _SF = _Sy && _isF(_Sy.for) ? _Sy.for : null;
-  const _TE = typeof TextEncoder === "function" ? TextEncoder : null;
-  const _tEP = _TE && _TE.prototype ? _TE.prototype : null;
-  const _tE = _TE ? new _TE() : null;
-  const _qf = _mp(_tEP, "encode");
-  const _qg = (s) => (_qf && _tE ? _ra(_qf, _tE, [_St(s)]) : _tE.encode(_St(s)));
-  const _jS = _JSON.stringify;
-  const _jP = _JSON.parse;
-  const _Hd = typeof Headers === "function" ? Headers : null;
-  const _hP = _Hd && _Hd.prototype ? _Hd.prototype : null;
-  const _hS = _mp(_hP, "set");
-  const _hG = _mp(_hP, "get");
-  const _hD = _mp(_hP, "delete");
-  const _vd = _mp(_hP, "append");
-  const _hE = _mp(_hP, "forEach");
-  const _Wm = typeof WeakMap === "function" ? WeakMap : null;
-  const _wM = _Wm && _Wm.prototype ? _Wm.prototype : null;
-  const _wmGet = _mp(_wM, "get");
-  const _wmSet = _mp(_wM, "set");
-  const _wD = _mp(_wM, "delete");
-  const _Wk = typeof Worker === "function" ? Worker : null;
-  const _wPr = _Wk && _Wk.prototype ? _Wk.prototype : null;
-  const _wPM = _mp(_wPr, "postMessage");
-  const _wTm = _mp(_wPr, "terminate");
-  const _Blob = typeof Blob === "function" ? Blob : null;
-  const _URL = typeof URL === "function" ? URL : null;
-  const _uCO = _mp(_URL, "createObjectURL");
-  const _uRV = _mp(_URL, "revokeObjectURL");
-  const _qq = typeof crypto !== "undefined" && crypto && crypto.subtle ? crypto.subtle : null;
-  const _sD = _mp(_qq, "digest");
-  const _oN = typeof OfflineAudioContext === "function" ? "OfflineAudioContext" : (typeof webkitOfflineAudioContext === "function" ? "webkitOfflineAudioContext" : "");
-  const _Oa = typeof OfflineAudioContext === "function" ? OfflineAudioContext : (typeof webkitOfflineAudioContext === "function" ? webkitOfflineAudioContext : null);
-  const _oA = _Oa ? _Oa.prototype : null;
-  const _oSR = _mp(_oA, "startRendering");
-  const _BAC = typeof BaseAudioContext === "function" ? BaseAudioContext : null;
-  const _bP = _BAC ? _BAC.prototype : null;
-  const _oCB = _mp(_oA, "createBuffer") || _mp(_bP, "createBuffer");
-  const _oBS = _mp(_oA, "createBufferSource") || _mp(_bP, "createBufferSource");
-  const _ABf = typeof AudioBuffer === "function" ? AudioBuffer : null;
-  const _aCD = _mp(_ABf && _ABf.prototype, "getChannelData");
-  const _q7 = typeof Document === "function" ? Document : null;
-  const _qh = _q7 ? _q7.prototype : null;
-  const _Node = typeof Node === "function" ? Node : null;
-  const _qk = _Node ? _Node.prototype : null;
-  const _HIE = typeof HTMLIFrameElement === "function" ? HTMLIFrameElement : null;
-  const _iP = _HIE ? _HIE.prototype : null;
-  const _El = typeof Element === "function" ? Element : null;
-  const _qb = _El ? _El.prototype : null;
-  const _He = typeof HTMLElement === "function" ? HTMLElement : null;
-  const _oWG = _gp(_He && _He.prototype, "offsetWidth");
-  const _Nav = typeof Navigator === "function" ? Navigator : null;
-  const _HCE = typeof HTMLCanvasElement === "function" ? HTMLCanvasElement : null;
-  const _cGC = _mp(_HCE && _HCE.prototype, "getContext");
-  const _C2 = typeof CanvasRenderingContext2D === "function" ? CanvasRenderingContext2D : null;
-  const _c2 = _C2 ? _C2.prototype : null;
-  const _cFR = _mp(_c2, "fillRect");
-  const _cGI = _mp(_c2, "getImageData");
-  const _W1 = typeof WebGLRenderingContext === "function" ? WebGLRenderingContext : null;
-  const _g1 = _W1 ? _W1.prototype : null;
-  const _g1P = _mp(_g1, "getParameter");
-  const _g1R = _mp(_g1, "readPixels");
-  const _g1E = _mp(_g1, "getExtension");
-  const _g1S = _mp(_g1, "getSupportedExtensions");
-  const _W2 = typeof WebGL2RenderingContext === "function" ? WebGL2RenderingContext : null;
-  const _g2 = _W2 ? _W2.prototype : null;
-  const _g2P = _mp(_g2, "getParameter");
-  const _gl2ReadPixels = _mp(_g2, "readPixels");
-  const _g2E = _mp(_g2, "getExtension");
-  const _gl2GetSuppExts = _mp(_g2, "getSupportedExtensions");
-  const _dCE = _qh ? _qh.createElement : null;
-  const _qa = _qk ? _qk.appendChild : null;
-  const _q8 = _gp(_qh, "documentElement");
-  const _qo = _gp(_iP, "contentWindow");
-  const _eG = _qb ? _qb.getAttribute : null;
-  const _eSA = _mp(_qb, "setAttribute");
-  const _eAS = _mp(_qb, "attachShadow");
-  const _qp = _mp(_qb, "remove");
-  const _isTrustedGet = _gp(_Ev && _Ev.prototype, "isTrusted");
-  const _qi = Date.now;
-  const _rPN =
-    typeof Performance !== "undefined" && Performance.prototype && _isF(Performance.prototype.now)
-      ? Performance.prototype.now
-      : (typeof performance !== "undefined" && _isF(performance.now) ? performance.now : null);
-  const _pN = () => (_rPN ? _ra(_rPN, performance, []) : _ra(_qi, Date, []));
+  const _mp = (p, k) => (p && _isF(p[k]) ? p[k] : null), _gp = (p, k) => (p ? (_gopd(p, k)?.get || null) : null), _P = (c) => c?.prototype || null,
+    _SF = _Sy && _isF(_Sy.for) ? _Sy.for : null,
+    _TE = _gC("TextEncoder"), _tEP = _P(_TE), _tE = _TE ? new _TE() : null, _qf = _mp(_tEP, "encode"),
+    _qg = (s) => (_qf && _tE ? _ra(_qf, _tE, [_St(s)]) : _tE.encode(_St(s))),
+    _jS = _JSON.stringify, _jP = _JSON.parse,
+    _Hd = _gC("Headers"), _hP = _P(_Hd), _hS = _mp(_hP, "set"), _hG = _mp(_hP, "get"), _hD = _mp(_hP, "delete"),${unified ? "" : ' _vd = _mp(_hP, "append"), _hE = _mp(_hP, "forEach"),'}
+    _Wm = _gC("WeakMap"), _wM = _P(_Wm), _wmGet = _mp(_wM, "get"), _wmSet = _mp(_wM, "set"), _wD = _mp(_wM, "delete"),
+    _Wk = _gC("Worker"), _wPr = _P(_Wk), _wPM = _mp(_wPr, "postMessage"), _wTm = _mp(_wPr, "terminate"),
+    _Blob = _gC("Blob"), _URL = _gC("URL"), _uCO = _mp(_URL, "createObjectURL"), _uRV = _mp(_URL, "revokeObjectURL"),
+    _wMM = _mp(_wn, "matchMedia"), _MQL = _gC("MediaQueryList"), _mqlM = _gp(_P(_MQL), "matches"),
+    _DTF = _G.Intl && _isF(_G.Intl.DateTimeFormat) ? _G.Intl.DateTimeFormat : null, _dtfRO = _mp(_P(_DTF), "resolvedOptions"),
+    _gTO = _mp(_Date.prototype, "getTimezoneOffset"),
+    _qq = _G.crypto?.subtle || null, _sD = _mp(_qq, "digest"),
+    _oN = _gC("OfflineAudioContext") ? "OfflineAudioContext" : (_gC("webkitOfflineAudioContext") ? "webkitOfflineAudioContext" : ""),
+    _Oa = _gC("OfflineAudioContext") || _gC("webkitOfflineAudioContext"), _oA = _P(_Oa), _oSR = _mp(_oA, "startRendering"),
+    _BAC = _gC("BaseAudioContext"), _bP = _P(_BAC),
+    _oCB = _mp(_oA, "createBuffer") || _mp(_bP, "createBuffer"), _oBS = _mp(_oA, "createBufferSource") || _mp(_bP, "createBufferSource"),
+    _ABf = _gC("AudioBuffer"), _aCD = _mp(_P(_ABf), "getChannelData"),
+    _q7 = _gC("Document"), _qh = _P(_q7), _Node = _gC("Node"), _qk = _P(_Node),
+    _HIE = _gC("HTMLIFrameElement"), _iP = _P(_HIE), _El = _gC("Element"), _qb = _P(_El),
+    _He = _gC("HTMLElement"), _oWG = _gp(_P(_He), "offsetWidth"), _Nav = _gC("Navigator"),
+    _HCE = _gC("HTMLCanvasElement"), _cGC = _mp(_P(_HCE), "getContext"),
+    _C2 = _gC("CanvasRenderingContext2D"), _c2 = _P(_C2), _cFR = _mp(_c2, "fillRect"), _cGI = _mp(_c2, "getImageData"),
+    _W1 = _gC("WebGLRenderingContext"), _g1 = _P(_W1), _g1P = _mp(_g1, "getParameter"), _g1R = _mp(_g1, "readPixels"), _g1E = _mp(_g1, "getExtension"), _g1S = _mp(_g1, "getSupportedExtensions"),
+    _W2 = _gC("WebGL2RenderingContext"), _g2 = _P(_W2), _g2P = _mp(_g2, "getParameter"), _gl2ReadPixels = _mp(_g2, "readPixels"), _g2E = _mp(_g2, "getExtension"), _gl2GetSuppExts = _mp(_g2, "getSupportedExtensions"),
+    _dCE = _qh?.createElement || null, _dCENS = _mp(_qh, "createElementNS"), _SPE = _gC("SVGPathElement"), _svgGTL = _mp(_P(_gC("SVGGeometryElement")), "getTotalLength") || _mp(_P(_SPE), "getTotalLength"), _qa = _qk?.appendChild || null, _q8 = _gp(_qh, "documentElement"), _qo = _gp(_iP, "contentWindow"),
+    _eG = _qb?.getAttribute || null, _eSA = _mp(_qb, "setAttribute"), _eAS = _mp(_qb, "attachShadow"), _qp = _mp(_qb, "remove"),
+    _isTrustedGet = _gp(_P(_Ev), "isTrusted"), _qi = _Date.now,
+    _rPN = _mp(_P(_gC("Performance")), "now") || _mp(_G.performance, "now"),
+    _pN = () => (_rPN ? _ra(_rPN, performance, []) : _ra(_qi, _Date, []));
   // Unified native-code regex pair (replaces ~58 per-method RegExp literals; immune to .bind(null) & RegExp hooks!)
   const _NATIVE_FN_RE = /^function\\s+(\\[Symbol\\.[A-Za-z]+\\]|[A-Za-z0-9_$]+)\\s*\\(\\s*\\)\\s*\\{\\s*\\[native code\\]\\s*\\}$/;
   const _q2 = /^function\\s+(?:get\\s+)?(\\[Symbol\\.[A-Za-z]+\\]|[A-Za-z0-9_$]+)\\s*\\(\\s*\\)\\s*\\{\\s*\\[native code\\]\\s*\\}$/;
@@ -498,6 +645,10 @@ function buildBrowserGateScript({
     const m = applyFn(execFn, isGetter ? _q2 : _NATIVE_FN_RE, [applyFn(toStrFn, fn, [])]);
     return m !== null && m[1] === name;
   };
+  const _iN = isNativeNamed;
+  const _cEl = (t) => (_dCE ? _ra(_dCE, _dc, [t]) : _dc.createElement(t));
+  const _mmFn = (q) => { const m = _wMM ? _ra(_wMM, window, [q]) : window.matchMedia(q); return m ? (_mqlM ? _B(_ra(_mqlM, m, [])) : _B(m.matches)) : false; };
+  const _isZm = (rt) => { const dpr = window.devicePixelRatio || 1, v = window.visualViewport && _isN(window.visualViewport.scale) ? window.visualViewport.scale : 1, st = rt && _isF(window.getComputedStyle) ? window.getComputedStyle(rt) : null; return !(_mA(dpr - _mR(dpr)) < 1e-6 && rt && !(_mA(v - 1) > 1e-3 || (st && st.transform && st.transform !== "none") || (st && st.zoom && _mA(parseFloat(st.zoom) - 1) > 1e-3))); };
   const hasPI = (getNamesFn = _gopn, execFn = _rE, applyFn = _reflectApply) => {
     const ap = getNamesFn(_qn);
     for (let i = 0; i < ap.length; i++) {
@@ -516,6 +667,10 @@ function buildBrowserGateScript({
     "__fxdriver_evaluate", "__driver_evaluate", "domAutomation", "domAutomationController",
     "callPhantom", "_phantom", "__nightmare", "__lastWatirAlert", "_Selenium_IDE_Recorder",
   ];
+  const _STEALTH_RUNTIME_RE = /^(__rebrowser_|__camoufox|__juggler|__rod_|__chromedp|__drission|__botasaurus|__pydoll|__uc_|\\$wdc_|__lightpanda|__cypress|Cypress$|__taiko|__cdp_binding__|__pw_utility|\\$?[a-z]{3}_[A-Za-z0-9]{18,}_(?:Array|Promise|Symbol|Object|Proxy|JSON)$)/i;
+  const _FAST_STEALTH_KEYS = ["__rebrowser_init", "__camoufox", "__juggler", "__drission", "__botasaurus", "__pydoll", "__lightpanda", "Cypress"];
+  const _EVAL_STACK_LEAK_RE = /__puppeteer_evaluation_script__|__playwright_evaluation_script__|__cdp_evaluate__|__rebrowser_|__drission|pptr:evaluate|playwright:evaluate|(?:^|[\\s(@])evaluateOnNewDocument(?![/.\\w-])/i;
+  const _reD3D = /Direct3D11|D3D11|Direct3D9/i, _reApG = /Apple GPU|Apple M\\d|Intel Iris OpenGL Engine/i, _reSwG = /SwiftShader|Subzero|llvmpipe|Mesa OffScreen|Software Rasterizer|Microsoft Basic Render Driver/i;
   const _rCD = typeof console !== "undefined" && _isF(console.debug) ? console.debug : null;
   const _cDb = _rCD && _rCD.name === "debug" && (() => {
     try { return isNativeNamed(_rCD, "debug"); } catch { return false; }
@@ -550,43 +705,43 @@ function buildBrowserGateScript({
 
   // Fail-closed pre-existing global & customElement check (runs in BOTH standalone AND embedded unified bundles!)
   ${stealthMode && unified ? "" : `try {
-    const exVbD = _gopd(window, "VeilBreak"), existingCe = typeof customElements !== "undefined" ? customElements.get("veil-break") : null, exID = _SF ? _gopd(window, _SF("__VEILBREAK_INTERNAL__")) : null;
-    if (!_isEmbeddedUnified && UNIFIED_MODE && exVbD && exVbD.configurable === false && exVbD.writable === false && exVbD.value && _q6(exVbD.value) && exVbD.value.unified === true && _gopd(window, "ProxySnare")) return;
-    if (exVbD || existingCe || exID) {
-      let legitCoexist = false;
-      if (_isEmbeddedUnified && exVbD && exVbD.configurable === false && exVbD.writable === false && exVbD.value && _q6(exVbD.value) && exVbD.value.unified === true && exID && exID.configurable === false && exID.writable === false && exID.value === exVbD.value) {
+    const exVbD = _gopd(_wn, "VeilBreak"), exCe = _G.customElements ? customElements.get("veil-break") : null, exID = _SF ? _gopd(_wn, _SF("__VEILBREAK_INTERNAL__")) : null;
+    const isLk = (d) => d && d.configurable === false && d.writable === false && d.value && _q6(d.value) && d.value.unified === true;
+    if (!_isEmbeddedUnified && UNIFIED_MODE && isLk(exVbD) && _gopd(_wn, "ProxySnare")) return;
+    if (exVbD || exCe || exID) {
+      let okCo = false;
+      if (_isEmbeddedUnified && isLk(exVbD) && exID && exID.configurable === false && exID.writable === false && exID.value === exVbD.value) {
         try {
-          const _vh = typeof Performance !== "undefined" && Performance.prototype && _isF(Performance.prototype.getEntriesByType) ? Performance.prototype.getEntriesByType : (typeof performance !== "undefined" && _isF(performance.getEntriesByType) ? performance.getEntriesByType : null);
-          const cOr = window.location?.origin || "", ents = _vh && typeof performance !== "undefined" ? (_ra(_vh, performance, ["resource"]) || []) : [];
+          const _vh = _mp(_P(_gC("Performance")), "getEntriesByType") || _mp(_G.performance, "getEntriesByType");
+          const cOr = _wn.location?.origin || "", ents = _vh && _G.performance ? (_ra(_vh, performance, ["resource"]) || []) : [];
           const _v2 = () => {
             try {
-              if (typeof document === "undefined" || !_isF(document.querySelectorAll)) return false;
-              for (const el of document.querySelectorAll("script[src]")) {
-                const rawSrc = _eG ? _ra(_eG, el, ["src"]) : el.getAttribute("src");
-                if (!rawSrc) continue;
-                try { const cu = sQH(new URL(rawSrc, document.baseURI || window.location?.href || "").href); if (cOr && _ra(_sSW, cu, [cOr + "/"]) && _ra(_sEW, cu, ["/gate.js"])) return true; } catch {}
+              if (!_isF(_dc.querySelectorAll)) return false;
+              for (const el of _dc.querySelectorAll("script[src]")) {
+                const rs = _q9(el, "src"); if (!rs) continue;
+                try { const cu = sQH(new URL(rs, _dc.baseURI || _wn.location?.href || "").href); if (cOr && _sw(cu, cOr + "/") && _ew(cu, "/gate.js")) return true; } catch {}
               }
             } catch {}
             return false;
           };
           for (let i = 0; i < ents.length; i++) {
-            const e = ents[i]; if (!e || typeof e.name !== "string") continue;
+            const e = ents[i]; if (!e || !_isS(e.name)) continue;
             const it = _isS(e.initiatorType) ? e.initiatorType : "";
             if ((it && it !== "script" && it !== "link" && it !== "other") || (it === "link" && !_v2())) continue;
             const n = sQH(e.name);
-            if (cOr && _ra(_sSW, n, [cOr + "/"]) && _ra(_sEW, n, ["/gate.js"])) {
-              const stOk = _isN(e.responseStatus) ? ((e.responseStatus >= 200 && e.responseStatus < 300) || e.responseStatus === 304) : true;
-              if (stOk && (typeof e.decodedBodySize !== "number" || e.decodedBodySize > 0 || e.transferSize > 0 || e.encodedBodySize > 0 || e.responseStatus === 200 || e.responseStatus === 304 || (typeof e.responseStatus !== "number" && _isN(e.responseEnd) && e.responseEnd > 0 && _isN(e.duration) && e.duration >= 0))) { legitCoexist = true; break; }
+            if (cOr && _sw(n, cOr + "/") && _ew(n, "/gate.js")) {
+              const rs = e.responseStatus, stOk = _isN(rs) ? ((rs >= 200 && rs < 300) || rs === 304) : true;
+              if (stOk && (!_isN(e.decodedBodySize) || e.decodedBodySize > 0 || e.transferSize > 0 || e.encodedBodySize > 0 || rs === 200 || rs === 304 || (!_isN(rs) && _isN(e.responseEnd) && e.responseEnd > 0 && _isN(e.duration) && e.duration >= 0))) { okCo = true; break; }
             }
           }
         } catch {}
       }
-      if (legitCoexist) {
+      if (okCo) {
         _pG = true;
-        try { if (typeof console !== "undefined" && _isF(console.warn)) console.warn("[VeilBreak] Duplicate /__veilbreak/gate.js detected alongside unified /__proxysnare/guard.js — remove standalone gate.js <script>."); } catch {}
+        try { if (_isF(_G.console?.warn)) console.warn("[VeilBreak] Duplicate /__veilbreak/gate.js detected alongside unified /__proxysnare/guard.js — remove standalone gate.js <script>."); } catch {}
       } else {
         _bridgeTampered = true;
-        if (_SF) try { _dD(window, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
+        if (_SF) try { _dD(_wn, _SF("__VB_BRIDGE_TAMPERED__"), true, false, false, false); } catch {}
       }
     }
   } catch { _bridgeTampered = true; }`}
@@ -594,107 +749,125 @@ function buildBrowserGateScript({
   const V_MD = _oc(null), MODE_RANK = _oc(null);
   V_MD.off = V_MD.monitor = V_MD.balanced = V_MD.strict = V_MD.paranoid = 1;
   MODE_RANK.off = 0; MODE_RANK.monitor = 1; MODE_RANK.balanced = 2; MODE_RANK.strict = 3; MODE_RANK.paranoid = 4;
-  function normM(m, fallback = "strict") { const s = _ra(_sLo, _ra(_sTr, _St(m || fallback), []), []); return s === "observe" ? "monitor" : (_ra(_hO, V_MD, [s]) && V_MD[s] === 1 ? s : fallback); }
-  const nAt = (k) => { const v = _q9(scriptEl, k); return v === null ? "" : _ra(_sLo, _ra(_sTr, _St(v), []), []); };
+  function normM(m, fallback = "strict") { const s = _lo(_tr(_St(m || fallback))); return s === "observe" ? "monitor" : (_ra(_hO, V_MD, [s]) && V_MD[s] === 1 ? s : fallback); }
+  const nAt = (k) => { const v = _q9(scriptEl, k); return v === null ? "" : _lo(_tr(_St(v))); };
   const _SM = normM(${escapeInlineJson(defaultMode)}, "strict"), _aMr = _q9(scriptEl, "data-mode"), _aM = _aMr ? normM(_aMr, _SM) : _SM;
   const DM = POLICY_LOCKED && MODE_RANK[_aM] < MODE_RANK[_SM] ? _SM : _aM;
   const ENF = DM === "strict" || DM === "balanced" || DM === "paranoid";
-  const _v1 = ${escapeInlineJson(Boolean(autoBlockPage))}, _nBk = nAt("data-block-page"), _rCp = window.location?.pathname || "/";
+  const _v1 = ${escapeInlineJson(Boolean(autoBlockPage))}, _nBk = nAt("data-block-page"), _rCp = _wn.location?.pathname || "/";
   let cPE = _rCp.length; while (cPE > 1 && _rCp.charCodeAt(cPE - 1) === 47) cPE--;
   const _v7 = (cPE === _rCp.length ? _rCp : _rCp.slice(0, cPE)) || "/";
-  const _ve = (_nBk === "false" || _nBk === "0") && (!POLICY_LOCKED || (Boolean(_PGP) && _v7 === _PGP)) ? false : (_nBk === "true" || _nBk === "1" || _v1);
+  const _ve = (_nBk === "false" || _nBk === "0") && (!POLICY_LOCKED || (_B(_PGP) && _v7 === _PGP)) ? false : (_nBk === "true" || _nBk === "1" || _v1);
   const _SAC = ${escapeInlineJson(antiCdp !== false)}, _nC = nAt("data-anti-cdp");
   const _DC = (_nC === "false" || _nC === "0") && !(POLICY_LOCKED && _SAC) ? false : (_nC === "true" || _nC === "1" ? true : _SAC);
   const _SAD = ${escapeInlineJson(effectiveAllowDevTools)}, _EXP_AD = ${escapeInlineJson(hasExplicitAllowDevTools)}, _nD = nAt("data-allow-devtools");
-  const D_D = (_nD === "true" || _nD === "1") && !(POLICY_LOCKED && !_SAD)
-    ? true
-    : (_nD === "false" || _nD === "0" ? false : ((_EXP_AD || POLICY_LOCKED) ? _SAD : (DM === "balanced" || DM === "monitor" || DM === "off")));
+  const D_D = (_nD === "true" || _nD === "1") && !(POLICY_LOCKED && !_SAD) ? true : (_nD === "false" || _nD === "0" ? false : ((_EXP_AD || POLICY_LOCKED) ? _SAD : (DM === "balanced" || DM === "monitor" || DM === "off")));
   ${standalonePathHelpers}
-  function _v8(obj) { return _ra(_jS, JSON, [obj]).replace(/[\\u0080-\\uffff]/g, (c) => "\\\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")); }
+  ${unified ? "" : 'function _v8(obj) { return _ra(_jS, JSON, [obj]).replace(/[\\u0080-\\uffff]/g, (c) => "\\\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")); }'}
   ${standaloneRulesAndFetch}
-  const _wR=typeof WeakRef==="function"?WeakRef:null;
-  const kin={moves:0,_zM:0,_dT:0,pointerType:"mouse",lastClick:null,lTA:0,consecutiveTeleports:0,_lT:0,lastTeleportEl:null};
-  const mWM=()=>{if(!_Wm)return null;try{return new _Wm();}catch{return null;}};
-  const cEv=mWM();
-  const wmGet=(m,k)=>(m&&_wmGet?_ra(_wmGet,m,[k]):undefined);
-  const wmSet=(m,k,v)=>(m&&_wmSet?_ra(_wmSet,m,[k,v]):undefined);
-  const isTN=(e)=>{if(!e||(_Ev&&!(e instanceof _Ev)))return false;try{return _isTrustedGet?_ra(_isTrustedGet,e,[])===true:e.isTrusted===true;}catch{return false;}};
-  const _cO={capture:true,passive:true};
-  _q3(window,"pointermove",(e)=>{kin.pointerType=e.pointerType||kin.pointerType;kin.moves++;if(e.movementX===0&&e.movementY===0)kin._zM++;},_cO);
-  const _fPG=_isEmbeddedUnified&&typeof __PS_MARK_GESTURE__==="function"?__PS_MARK_GESTURE__:null;
-  _q3(window,"pointerdown",(e)=>{if(_fPG)_fPG(e);if(isTN(e))kin.lTA=_pN();kin.pointerType=e.pointerType||"mouse";kin._dT=_pN();},_cO);
-  _q3(window,"keydown",(e)=>{if(_fPG)_fPG(e);if(isTN(e)){kin.lTA=_pN();kin.lastClick=null;}kin.consecutiveTeleports=0;},_cO);
-  _q3(window,"focusin",()=>{kin.consecutiveTeleports=0;},_cO);
-  for(const gEv of["change","input","submit","touchstart","pointerup","keyup","compositionend"]){
-    _q3(window,gEv,(e)=>{if(_fPG)_fPG(e);if(isTN(e)){const nowTs=_pN();if(!((gEv==="submit"||gEv==="change"||gEv==="input")&&Boolean(kin.lastClick&&(nowTs-kin.lastClick.ts)<250))){kin.lTA=nowTs;if(gEv!=="pointerup")kin.lastClick=null;}}},_cO);
-  }
-  function isIC(el){return Boolean(el&&_isF(el.closest)&&el.closest('button, a, [role="button"], input[type="submit"], input[type="button"]'));}
-  function isVis(el){
-    if(!el||!_isF(el.getClientRects)||!_isF(el.getBoundingClientRect))return false;
-    try{
-      const st=window.getComputedStyle(el);
-      if(st&&(st.visibility==="hidden"||st.display==="none"||st.opacity==="0"||parseFloat(st.opacity)===0||st.clip==="rect(0px, 0px, 0px, 0px)"||(st.clipPath&&st.clipPath.includes("50%"))))return false;
-      if(el.getClientRects().length===0)return false;
-      const r=el.getBoundingClientRect();
-      return!((r.width<=1&&r.height<=1)||r.right<=0||r.bottom<=0||r.left>=window.innerWidth||r.top>=window.innerHeight);
-    }catch{return el.offsetParent!==null;}
-  }
-  function hitC(e,el){try{if(el&&_isF(el.getBoundingClientRect)&&e&&_isN(e.clientX)){const r=el.getBoundingClientRect();if(r.width>4&&r.height>4)return _mA(e.clientX-(r.left+r.width/2))<0.75&&_mA(e.clientY-(r.top+r.height/2))<0.75;}}catch{}return false;}
-  function captureInteraction(e,targetEl,explicit=false){
-    const el=targetEl||e?.currentTarget||e?.target,isGenuineEvent=Boolean(_Ev&&e instanceof _Ev);
-    let base=e&&typeof e==="object"?wmGet(cEv,e):null;
-    const _v18=Boolean(base);
-    if(!base){
-      const upTs=_pN();let tf=false;
-      if(isGenuineEvent)try{tf=_isTrustedGet?Boolean(_ra(_isTrustedGet,e,[])):Boolean(e.isTrusted);}catch{}
-      base={isTrusted:tf,detail:Number(e?.detail??0),pointerType:e?.pointerType||kin.pointerType||"mouse",pointerMoves:kin.moves,zeroMoveCount:kin._zM,dwellMs:kin._dT>0?Number((upTs-kin._dT).toFixed(2)):-1,ts:upTs};
-      if(isGenuineEvent)wmSet(cEv,e,base);
-      if(!explicit||isGenuineEvent){kin.moves=kin._zM=kin._dT=0;}
+  const _wR = _gC("WeakRef"), _PC = 48;
+  const kin = { moves: 0, _zM: 0, _dT: 0, _pts: new _F64(96), _pH: 0, _pN: 0, _pT: 0, pointerType: "mouse", lastClick: null, lTA: 0, consecutiveTeleports: 0, _lT: 0, lastTeleportEl: null };
+  const _rPts = () => { kin._pH = kin._pN = kin._pT = 0; };
+  const mWM = () => { if (!_Wm) return null; try { return new _Wm(); } catch { return null; } };
+  const cEv = mWM(), wmGet = (m, k) => (m && _wmGet ? _ra(_wmGet, m, [k]) : _U), wmSet = (m, k, v) => (m && _wmSet ? _ra(_wmSet, m, [k, v]) : _U);
+  const isTN = (e) => { if (!e || (_Ev && !(e instanceof _Ev))) return false; try { return _isTrustedGet ? _ra(_isTrustedGet, e, []) === true : e.isTrusted === true; } catch { return false; } };
+  const _cO = { capture: true, passive: true };
+  _q3(_wn, "pointermove", (e) => {
+    if (!isTN(e)) return;
+    const pt = e.pointerType || kin.pointerType; kin.pointerType = pt; kin.moves++;
+    if (e.movementX === 0 && e.movementY === 0) kin._zM++;
+    if (pt === "touch" || pt === "pen") return;
+    const cx = e.clientX, cy = e.clientY;
+    if (_isN(cx) && _isN(cy)) {
+      const now = _pN();
+      if (kin._pT > 0 && (now - kin._pT) > 400) _rPts();
+      kin._pT = now;
+      const cnt = kin._pN;
+      if (cnt > 0) { const li = ((kin._pH + cnt - 1) % _PC) * 2; if (kin._pts[li] === cx && kin._pts[li + 1] === cy) return; }
+      const sl = cnt < _PC ? ((kin._pH + cnt) % _PC) * 2 : (kin._pH * 2);
+      if (cnt < _PC) kin._pN = cnt + 1; else kin._pH = (kin._pH + 1) % _PC;
+      kin._pts[sl] = cx; kin._pts[sl + 1] = cy;
     }
-    const hCt=hitC(e,el),pType=_ra(_sLo,_St(base.pointerType||"mouse"),[]);
-    const isTp=base.isTrusted===true&&base.detail>=1&&pType!=="touch"&&pType!=="pen"&&hCt&&((base.pointerMoves<=3&&base.dwellMs>0&&base.dwellMs<12)||(base.pointerMoves===0&&base.dwellMs>0&&base.dwellMs<8));
-    if(!explicit){
-      if(isTp){
-        const prevEl=kin.lastTeleportEl?(_wR?kin.lastTeleportEl.deref():kin.lastTeleportEl):null;
-        if(kin._lT>0&&base.ts-kin._lT>4000)kin.consecutiveTeleports=1;
-        else if(el&&el!==prevEl)kin.consecutiveTeleports++;
-        else if(kin.consecutiveTeleports===0)kin.consecutiveTeleports=1;
-        kin._lT=base.ts;kin.lastTeleportEl=el?(_wR?new _wR(el):el):null;
-      }else if(base.isTrusted){kin.consecutiveTeleports=kin._lT=0;kin.lastTeleportEl=null;}
+  }, _cO);
+  const _fPG = _isEmbeddedUnified && typeof __PS_MARK_GESTURE__ === "function" ? __PS_MARK_GESTURE__ : null;
+  _q3(_wn, "pointerdown", (e) => { if (_fPG) _fPG(e); if (!isTN(e)) return; const now = _pN(); kin.lTA = kin._dT = now; kin.pointerType = e.pointerType || "mouse"; }, _cO);
+  _q3(_wn, "keydown", (e) => { if (_fPG) _fPG(e); if (isTN(e)) { kin.lTA = _pN(); kin.lastClick = null; } kin.consecutiveTeleports = 0; _rPts(); }, _cO);
+  _q3(_wn, "blur", _rPts, _cO);
+  _q3(_wn, "focusin", () => { kin.consecutiveTeleports = 0; }, _cO);
+  for (const gEv of ["change", "input", "submit", "touchstart", "pointerup", "keyup", "compositionend"]) {
+    _q3(_wn, gEv, (e) => { if (_fPG) _fPG(e); if (gEv === "touchstart") _rPts(); if (isTN(e)) { const nt = _pN(); if (!((gEv === "submit" || gEv === "change" || gEv === "input") && _B(kin.lastClick && (nt - kin.lastClick.ts) < 250))) { kin.lTA = nt; if (gEv !== "pointerup") kin.lastClick = null; } } }, _cO);
+  }
+  function isIC(el) { return _B(el && _isF(el.closest) && el.closest('button, a, [role="button"], input[type="submit"], input[type="button"]')); }
+  function isVis(el) {
+    if (!el || !_isF(el.getClientRects) || !_isF(el.getBoundingClientRect)) return false;
+    try {
+      const st = _wn.getComputedStyle(el);
+      if (st && (st.visibility === "hidden" || st.display === "none" || st.opacity === "0" || parseFloat(st.opacity) === 0 || st.clip === "rect(0px, 0px, 0px, 0px)" || (st.clipPath && st.clipPath.includes("50%")))) return false;
+      if (el.getClientRects().length === 0) return false;
+      const r = el.getBoundingClientRect();
+      return !((r.width <= 1 && r.height <= 1) || r.right <= 0 || r.bottom <= 0 || r.left >= _wn.innerWidth || r.top >= _wn.innerHeight);
+    } catch { return el.offsetParent !== null; }
+  }
+  function hitC(e, el) { try { if (el && _isF(el.getBoundingClientRect) && e && _isN(e.clientX)) { const r = el.getBoundingClientRect(); if (r.width > 4 && r.height > 4) return _mA(e.clientX - (r.left + r.width / 2)) < 0.75 && _mA(e.clientY - (r.top + r.height / 2)) < 0.75; } } catch {} return false; }
+  function isLinT(pts, h, n) {
+    if (!pts || n < 6) return false;
+    const i0 = h * 2, iN = ((h + n - 1) % _PC) * 2, x0 = pts[i0], y0 = pts[i0 + 1], dx = pts[iN] - x0, dy = pts[iN + 1] - y0;
+    if (_mA(dx) < 25 || _mA(dy) < 25 || _mA(_mA(dx) - _mA(dy)) <= 2) return false;
+    const d = _mSq(dx * dx + dy * dy); if (d < 120) return false;
+    let pl = 0, mp = 0, px = x0, py = y0;
+    for (let k = 1; k < n; k++) { const j = ((h + k) % _PC) * 2, xi = pts[j], yi = pts[j + 1], sx = xi - px, sy = yi - py; pl += _mSq(sx * sx + sy * sy); const pd = _mA((xi - x0) * dy - (yi - y0) * dx) / d; if (pd > mp) mp = pd; px = xi; py = yi; }
+    return (pl / d) < 1.0005 && mp < 0.25;
+  }
+  function captureInteraction(e, targetEl, explicit = false) {
+    const el = targetEl || e?.currentTarget || e?.target, isGenuineEvent = _B(_Ev && e instanceof _Ev);
+    let base = e && typeof e === "object" ? wmGet(cEv, e) : null;
+    const _v18 = _B(base);
+    if (!base) {
+      const upTs = _pN(); let tf = false;
+      if (isGenuineEvent) try { tf = _isTrustedGet ? _B(_ra(_isTrustedGet, e, [])) : _B(e.isTrusted); } catch {}
+      base = { isTrusted: tf, detail: Number(e?.detail ?? 0), pointerType: e?.pointerType || kin.pointerType || "mouse", pointerMoves: kin.moves, zeroMoveCount: kin._zM, dwellMs: kin._dT > 0 ? Number((upTs - kin._dT).toFixed(2)) : -1, linearTrajectory: kin._pT > 0 && (upTs - kin._pT) <= 400 && isLinT(kin._pts, kin._pH, kin._pN), ts: upTs };
+      if (isGenuineEvent) wmSet(cEv, e, base);
+      if (!explicit || isGenuineEvent) { kin.moves = kin._zM = kin._dT = 0; _rPts(); }
     }
-    const info={...base,hitExactCenter:hCt,passive:!explicit,consecutiveTeleports:kin.consecutiveTeleports};
-    if(!explicit&&info.isTrusted){kin.lTA=info.ts;if(!isTp&&!isIC(el))kin.lastClick=null;}
-    const _vv=!info.isTrusted&&kin.lTA>0&&(info.ts-kin.lTA)<=1500;
-    const _v14=Boolean(kin.lastClick&&(!kin.lastClick.isTrusted||kin.lastClick.consecutiveTeleports>0));
-    if((explicit&&(_v18||isGenuineEvent)&&(!_v14||!info.isTrusted))||(!explicit&&info.isTrusted&&isIC(el))||(!explicit&&!info.isTrusted&&!_vv&&isIC(el)&&isVis(el)))kin.lastClick=info;
+    const hCt = hitC(e, el), pType = _lo(_St(base.pointerType || "mouse"));
+    const isTp = base.isTrusted === true && base.detail >= 1 && pType !== "touch" && pType !== "pen" && hCt && ((base.pointerMoves <= 3 && base.dwellMs > 0 && base.dwellMs < 12) || (base.pointerMoves === 0 && base.dwellMs > 0 && base.dwellMs < 8) || (_B(base.linearTrajectory) && base.dwellMs !== 0));
+    if (!explicit) {
+      if (isTp) {
+        const pEl = kin.lastTeleportEl ? (_wR ? kin.lastTeleportEl.deref() : kin.lastTeleportEl) : null;
+        if (kin._lT > 0 && base.ts - kin._lT > 4000) kin.consecutiveTeleports = 1;
+        else if (el && el !== pEl) kin.consecutiveTeleports++;
+        else if (kin.consecutiveTeleports === 0) kin.consecutiveTeleports = 1;
+        kin._lT = base.ts; kin.lastTeleportEl = el ? (_wR ? new _wR(el) : el) : null;
+      } else if (base.isTrusted) { kin.consecutiveTeleports = kin._lT = 0; kin.lastTeleportEl = null; }
+    }
+    const info = { ...base, hitExactCenter: hCt, passive: !explicit, consecutiveTeleports: kin.consecutiveTeleports };
+    if (!explicit && info.isTrusted) { kin.lTA = info.ts; if (!isTp && !isIC(el)) kin.lastClick = null; }
+    const _vv = !info.isTrusted && kin.lTA > 0 && (info.ts - kin.lTA) <= 1500, _v14 = _B(kin.lastClick && (!kin.lastClick.isTrusted || kin.lastClick.consecutiveTeleports > 0));
+    if ((explicit && (_v18 || isGenuineEvent) && (!_v14 || !info.isTrusted)) || (!explicit && info.isTrusted && isIC(el)) || (!explicit && !info.isTrusted && !_vv && isIC(el) && isVis(el))) kin.lastClick = info;
     return info;
   }
-  function gFLC(consume=false){
-    if(!kin.lastClick)return null;
-    if(kin.lTA>(kin.lastClick.ts||0)){kin.lastClick=null;return null;}
-    const isPU=Boolean(kin.lastClick.passive&&kin.lastClick.isTrusted===false&&(kin.lastClick.consecutiveTeleports||0)<2);
-    const isLS=(!kin.lastClick.passive&&kin.lastClick.isTrusted===false)||(kin.lastClick.consecutiveTeleports||0)>=2;
-    const ttlMs=isPU?250:(isLS?SUSPICIOUS_CLICK_TTL_MS:1500);
-    if(_pN()-(kin.lastClick.ts||0)>ttlMs){kin.lastClick=null;if(!_wR&&kin.lastTeleportEl&&_pN()-kin._lT>4000)kin.lastTeleportEl=null;return null;}
-    const snap=_of({...kin.lastClick});if(consume)kin.lastClick=null;return snap;
+  function gFLC(consume = false) {
+    const lc = kin.lastClick; if (!lc) return null;
+    if (kin.lTA > (lc.ts || 0)) { kin.lastClick = null; return null; }
+    const isPU = _B(lc.passive && lc.isTrusted === false && (lc.consecutiveTeleports || 0) < 2), isLS = (!lc.passive && lc.isTrusted === false) || (lc.consecutiveTeleports || 0) >= 2;
+    if (_pN() - (lc.ts || 0) > (isPU ? 250 : (isLS ? SUSPICIOUS_CLICK_TTL_MS : 1500))) { kin.lastClick = null; if (!_wR && kin.lastTeleportEl && _pN() - kin._lT > 4000) kin.lastTeleportEl = null; return null; }
+    const snap = _of({ ...lc }); if (consume) kin.lastClick = null; return snap;
   }
-  function tF(mode){const m=normM(mode,"strict");return(m==="off"||m==="monitor")?Infinity:(m==="balanced"?4:2);}
-  function evInt(info,mode,_eTs=null){
-    const m=normM(mode,DM),threshold=tF(m);
-    if(m==="off"||!info)return{ok:true,blocked:false,score:0,threshold,mode:m,reasons:[],details:info||null};
-    let score=0;const reasons=[],pType=_ra(_sLo,_St(info.pointerType||"mouse"),[]);
-    const refTs=_isN(_eTs)&&Number.isFinite(_eTs)?_eTs:_pN();
-    if(info.isTrusted===false){if(!info.passive||!info.ts||(refTs>=info.ts&&(refTs-info.ts)<=250)){score+=6;reasons.push("UNTRUSTED_SYNTHETIC_CLICK");}}
-    else if(info.isTrusted===true&&info.detail>=1&&pType!=="touch"&&pType!=="pen"){
-      const act=!info.passive||(m!=="balanced"&&(info.consecutiveTeleports||0)>=2&&info.dwellMs>0);
-      const tp=act&&info.pointerMoves<=3&&info.dwellMs>0&&info.dwellMs<12&&info.hitExactCenter;
-      const zt=act&&info.pointerMoves===0&&info.dwellMs>0&&info.dwellMs<8;
-      if(tp||zt){score+=4;if(tp)reasons.push("TELEPORT_CLICK_PHYSICS");if(zt)reasons.push("ZERO_TRAJECTORY_INSTANT_CLICK");}
+  function tF(mode) { const m = normM(mode, "strict"); return (m === "off" || m === "monitor") ? Infinity : (m === "balanced" ? 4 : 2); }
+  function evInt(info, mode, _eTs = null) {
+    const m = normM(mode, DM), threshold = tF(m);
+    if (m === "off" || !info) return { ok: true, blocked: false, score: 0, threshold, mode: m, reasons: [], details: info || null };
+    let score = 0; const reasons = [], pType = _lo(_St(info.pointerType || "mouse")), refTs = _isN(_eTs) && _nIF(_eTs) ? _eTs : _pN();
+    if (info.isTrusted === false) { if (!info.passive || !info.ts || (refTs >= info.ts && (refTs - info.ts) <= 250)) { score += 6; reasons.push("UNTRUSTED_SYNTHETIC_CLICK"); } }
+    else if (info.isTrusted === true && info.detail >= 1 && pType !== "touch" && pType !== "pen") {
+      const act = !info.passive || (m !== "balanced" && (info.consecutiveTeleports || 0) >= 2 && (info.dwellMs > 0 || (_B(info.linearTrajectory) && info.dwellMs !== 0)));
+      const tp = act && info.pointerMoves <= 3 && info.dwellMs > 0 && info.dwellMs < 12 && info.hitExactCenter, zt = act && info.pointerMoves === 0 && info.dwellMs > 0 && info.dwellMs < 8, lt = act && _B(info.linearTrajectory) && info.dwellMs !== 0 && info.hitExactCenter;
+      if (tp || zt || lt) { score += 4; if (tp) reasons.push("TELEPORT_CLICK_PHYSICS"); if (zt) reasons.push("ZERO_TRAJECTORY_INSTANT_CLICK"); if (lt) reasons.push("LINEAR_ROBOTIC_TRAJECTORY"); }
     }
-    const blocked=m!=="monitor"&&score>=threshold;
-    return{ok:!blocked,blocked,score,threshold,mode:m,reasons,details:info};
+    const blocked = m !== "monitor" && score >= threshold;
+    return { ok: !blocked, blocked, score, threshold, mode: m, reasons, details: info };
   }
-  _q3(window,"click",(e)=>{if(_fPG)_fPG(e);captureInteraction(e,e.target,false);},_cO);
+  _q3(_wn, "click", (e) => { if (_fPG) _fPG(e); captureInteraction(e, e.target, false); }, _cO);
   const _HEX="0123456789abcdef";
   function toHex(buf){const u=buf instanceof _U8?buf:new _U8(buf);let out="";for(let i=0;i<u.length;i++){const b=u[i];out+=_HEX[b>>>4]+_HEX[b&15];}return out;}
   ` + (omitFallbackSha256 ? `
@@ -786,14 +959,14 @@ function buildBrowserGateScript({
   }
   function tmOk() {
     try {
-      if (_setTimeout && (typeof setTimeout !== "function" || (setTimeout !== _setTimeout && !(setTimeout === _sT && zPG("setTimeout", _setTimeout))))) return false;
+      if (_sTo && (typeof setTimeout !== "function" || (setTimeout !== _sTo && !(setTimeout === _sT && zPG("setTimeout", _sTo))))) return false;
       if (_cT && (typeof clearTimeout !== "function" || (clearTimeout !== _cT && !(clearTimeout === _v5 && zPG("clearTimeout", _cT))))) return false;
       return true;
     } catch { return false; }
   }
   function cPo() {
     try {
-      if (("then" in _oP) || Object !== _Ob || Array !== _Array || RegExp !== _ql || (_fP.toString !== _fTS && !zTSP(_fP.toString)) || _Ob.create !== _oc || _Ob.freeze !== _of || _Ob.isFrozen !== _q6 || (_Sy && (typeof Symbol !== "function" || Symbol !== _Sy)) || !tmOk()) return false;
+      if (("then" in _oP) || Object !== _Ob || Array !== _Array || RegExp !== _ql || _rxP.test !== _qs || _rxP.exec !== _rE || (_fP.toString !== _fTS && !zTSP(_fP.toString)) || _Ob.create !== _oc || _Ob.freeze !== _of || _Ob.isFrozen !== _q6 || (_Sy && (typeof Symbol !== "function" || Symbol !== _Sy)) || !tmOk()) return false;
       if (Promise !== _NP && !zPC()) return false;
       const cd = _gopd(_NP.prototype, "constructor"), td = _gopd(_NP.prototype, "then");
       if (!cd || cd.value !== _NP || !td || (td.value !== _q1 && !zNTP(td))) return false;
@@ -812,8 +985,8 @@ function buildBrowserGateScript({
       let done = false, tm = null;
       const _vi = () => { if (tm !== null && _cT) { try { _ra(_cT, window, [tm]); } catch {} tm = null; } };
       (async () => { try { const v = await promise; if (!done) { done = true; _vi(); resolve(box(v)); } } catch { if (!done) { done = true; _vi(); resolve(box(fallback)); } } })();
-      if (!_setTimeout) { if (!done) { done = true; resolve(box(fallback)); } return; }
-      try { tm = _ra(_setTimeout, window, [() => { if (!done) { done = true; resolve(box(fallback)); } }, ms]); } catch { if (!done) { done = true; resolve(box(fallback)); } }
+      if (!_sTo) { if (!done) { done = true; resolve(box(fallback)); } return; }
+      try { tm = _ra(_sTo, _wn, [() => { if (!done) { done = true; resolve(box(fallback)); } }, ms]); } catch { if (!done) { done = true; resolve(box(fallback)); } }
     }, box(fallback));
   }
 
@@ -830,74 +1003,61 @@ ${openBaseRealmCode}
     const { frame, host, win, fToStr: fS, fExec: fE, createElFn, appendFn, cwGet, cleanup } = base;
     const fT = () => ({ ok: false, tampered: true, frame, host, win, fToStr: fS, fExec: fE, cleanup });
     try {
-      if (!cPo() || Function !== _qc || Reflect !== _qm || Date !== _Date || Math !== _Math || JSON !== _JSON || String !== _St || Uint8Array !== _U8 || Int32Array !== _I32 || (_fP.toString !== _fTS && !zTSP(_fP.toString)) || _Ob.prototype !== _oP || _Array.prototype !== _qn || _ql.prototype !== _rxP || _qc.prototype !== _fP || (win?.Event && (!_Ev || !_isF(Event) || Event !== _Ev)) || (win?.TextEncoder && (!_TE || !_isF(TextEncoder) || TextEncoder !== _TE || !_qf)) || (win?.Headers && (!_Hd || !_isF(Headers) || Headers !== _Hd || !_hS || !_hG || !_hD)) || (win?.Element?.prototype && _isF(win.Element.prototype.getAttribute) && !_eG) || (win?.WeakMap && (!_Wm || !_isF(WeakMap) || WeakMap !== _Wm || !_wmGet || !_wmSet)) || (win?.Worker && (!_Wk || !_isF(Worker) || Worker !== _Wk)) || (win?.Blob && (!_Blob || !_isF(Blob) || Blob !== _Blob)) || (win?.URL && _isF(win.URL.createObjectURL) && (!_URL || !_isF(URL) || URL !== _URL || !_uCO || URL.createObjectURL !== _uCO)) || (win && (win.OfflineAudioContext || win.webkitOfflineAudioContext) && (!_Oa || !_oSR))) return fT();
-      if (("then" in _oP) || ("get" in _oP) || ("set" in _oP) || ("value" in _oP) || ("writable" in _oP)) return fT();
-      if ((_qd && (_Sy.split !== _qd || (_qd in _sP))) || (_sR && (_Sy.replace !== _sR || (_sR in _sP))) || (_qe && (_Sy.match !== _qe || (_qe in _sP)))) return fT();
+      if (!cPo() || Function !== _qc || Reflect !== _qm || Date !== _Date || Math !== _Math || JSON !== _JSON || String !== _St || Uint8Array !== _U8 || Int32Array !== _I32 || (_fP.toString !== _fTS && !zTSP(_fP.toString)) || _Ob.prototype !== _oP || _Array.prototype !== _qn || _ql.prototype !== _rxP || _qc.prototype !== _fP) return fT();
+      for (const [k, cap, extra] of [["Event", _Ev, 1], ["TextEncoder", _TE, _qf], ["Headers", _Hd, _hS && _hG && _hD], ["WeakMap", _Wm, _wmGet && _wmSet], ["Worker", _Wk, 1], ["Blob", _Blob, 1]]) if (win?.[k] && (!cap || _gC(k) !== cap || !extra)) return fT();
+      if ((win?.Element?.prototype && _isF(win.Element.prototype.getAttribute) && !_eG) || (win?.URL && _isF(win.URL.createObjectURL) && (!_URL || _gC("URL") !== _URL || !_uCO || URL.createObjectURL !== _uCO)) || ((win?.OfflineAudioContext || win?.webkitOfflineAudioContext) && (!_Oa || !_oSR))) return fT();
+      for (const k of ["then", "get", "set", "value", "writable"]) if (k in _oP) return fT();
+      for (const [sy, k] of [[_qd, "split"], [_sR, "replace"], [_qe, "match"]]) if (sy && (_Sy[k] !== sy || (sy in _sP))) return fT();
       const fA = win?.Reflect && _isF(win.Reflect.apply) ? win.Reflect.apply : _ra;
-      if (win?.Reflect && _isF(win.Reflect.apply) && (fA === _ra || !isNativeNamed(fA, "apply", fS, fE, fA))) return fT();
+      if (win?.Reflect && _isF(win.Reflect.apply) && (fA === _ra || !_iN(fA, "apply", fS, fE, fA))) return fT();
       if (hasPI(_gopn, fE, fA)) return fT();
       const mF = _oc(null), mN = _oc(null), mG = _oc(null); let mL = 0;
-      const an = (f, n, g = false) => { mF[mL] = f; mN[mL] = n; mG[mL] = Boolean(g); mL++; };
+      const an = (f, n, g = false) => { mF[mL] = f; mN[mL] = n; mG[mL] = _B(g); mL++; };
       const ap = (a, b, n) => { an(a, n); an(b, n); };
-      const SP = String.prototype, FP = Function.prototype, RP = RegExp.prototype;
-      ap(_ra, Reflect.apply, "apply"); an(_Error, "Error"); ap(_St, String, "String");
-      an(_NP, "Promise"); an(_q1, "then"); an(_nPR, "resolve");
-      ap(_oc, Object.create, "create"); ap(_of, Object.freeze, "freeze"); ap(_q6, Object.isFrozen, "isFrozen");
-      ap(_U8, Uint8Array, "Uint8Array"); an(_I32, "Int32Array"); ap(_qi, Date.now, "now");
-      ap(_sLo, SP.toLowerCase, "toLowerCase"); ap(_sUp, SP.toUpperCase, "toUpperCase");
-      ap(_sSW, SP.startsWith, "startsWith"); ap(_sEW, SP.endsWith, "endsWith");
-      ap(_sTr, SP.trim, "trim"); ap(_sSp2, SP.split, "split"); ap(_sRp, SP.replace, "replace");
-      ap(_sSl, SP.slice, "slice"); ap(_sIn, SP.includes, "includes"); ap(_sIx, SP.indexOf, "indexOf");
-      ap(_sCC, SP.charCodeAt, "charCodeAt"); ap(_sCA, SP.charAt, "charAt");
-      ap(_mA, Math.abs, "abs"); an(_mF, "floor"); an(_mR, "round"); an(_mMx, "max"); an(_mZ, "clz32");
-      ap(_fnCall, FP.call, "call"); ap(_fnApply, FP.apply, "apply"); ap(_qt, FP.bind, "bind");
-      ap(_rE, RP.exec, "exec"); an(_qs, "test");
-      ap(_dp, Object.defineProperty, "defineProperty"); ap(_gopn, Object.getOwnPropertyNames, "getOwnPropertyNames"); ap(_gopd, Object.getOwnPropertyDescriptor, "getOwnPropertyDescriptor");
-      ap(_hO, Object.prototype.hasOwnProperty, "hasOwnProperty"); ap(_gP, Object.getPrototypeOf, "getPrototypeOf");
-      an(_fTS, "toString"); if (_fP.toString === _fTS || !zTSP(_fP.toString)) an(_fP.toString, "toString");
-      ap(_jS, JSON.stringify, "stringify");
+      const SP = _St.prototype, FP = _fP, RP = _rxP;
+      for (const [a, b, n] of [
+        [_ra, _qm.apply, "apply"], [_St, _St, "String"], [_oc, _Ob.create, "create"], [_of, _Ob.freeze, "freeze"],
+        [_q6, _Ob.isFrozen, "isFrozen"], [_U8, _U8, "Uint8Array"], [_qi, _Date.now, "now"], [_mA, _Math.abs, "abs"],
+        [_mSq, _Math.sqrt, "sqrt"], [_nIF, Number.isFinite, "isFinite"], [_nII, Number.isInteger, "isInteger"],
+        [_fnCall, FP.call, "call"], [_fnApply, FP.apply, "apply"], [_qt, FP.bind, "bind"], [_rE, RP.exec, "exec"],
+        [_dp, _Ob.defineProperty, "defineProperty"], [_gopn, _Ob.getOwnPropertyNames, "getOwnPropertyNames"],
+        [_gopd, _Ob.getOwnPropertyDescriptor, "getOwnPropertyDescriptor"], [_hO, _oP.hasOwnProperty, "hasOwnProperty"],
+        [_gP, _Ob.getPrototypeOf, "getPrototypeOf"], [_jS, _JSON.stringify, "stringify"],
+      ]) ap(a, b, n);
+      for (const [f, n] of [[_sLo, "toLowerCase"], [_sUp, "toUpperCase"], [_sSW, "startsWith"], [_sEW, "endsWith"], [_sTr, "trim"], [_sSp2, "split"], [_sRp, "replace"], [_sSl, "slice"], [_sIn, "includes"], [_sIx, "indexOf"], [_sCC, "charCodeAt"], [_sCA, "charAt"]]) ap(f, SP[n], n);
+      for (const [f, n] of [[_Error, "Error"], [_NP, "Promise"], [_q1, "then"], [_nPR, "resolve"], [_I32, "Int32Array"], [_mF, "floor"], [_mR, "round"], [_mMx, "max"], [_mZ, "clz32"], [_qs, "test"], [_fTS, "toString"]]) an(f, n);
+      if (_fP.toString === _fTS || !zTSP(_fP.toString)) an(_fP.toString, "toString");
       for (const [f, n] of [[RegExp.prototype.test, "test"], [createElFn, "createElement"], [appendFn, "appendChild"]]) an(f, n);
       if (!zPC()) an(Promise, "Promise");
       if (_pSG) { an(_pSG, "[Symbol.species]", true); an(_sSp ? _gopd(_NP, _sSp)?.get : null, "[Symbol.species]", true); }
-      if (win && _isF(win.setTimeout) && isNativeNamed(win.setTimeout, "setTimeout", fS, fE, fA)) {
-        if (!_setTimeout) return fT();
-        an(_setTimeout, "setTimeout"); if (!(setTimeout === _sT && zPG("setTimeout", _setTimeout))) an(setTimeout, "setTimeout");
+      for (const [nm, cap, zFn] of [["setTimeout", _sTo, _sT], ["clearTimeout", _cT, _v5]]) {
+        if (win && _isF(win[nm]) && _iN(win[nm], nm, fS, fE, fA)) { if (!cap) return fT(); an(cap, nm); if (!(_G[nm] === zFn && zPG(nm, cap))) an(_G[nm], nm); }
       }
-      if (win && _isF(win.clearTimeout) && isNativeNamed(win.clearTimeout, "clearTimeout", fS, fE, fA)) {
-        if (!_cT) return fT();
-        an(_cT, "clearTimeout"); if (!(clearTimeout === _v5 && zPG("clearTimeout", _cT))) an(clearTimeout, "clearTimeout");
+      if ((eM === "strict" || eM === "paranoid") && win?.EventTarget?.prototype && _isF(win.EventTarget.prototype.addEventListener) && _iN(win.EventTarget.prototype.addEventListener, "addEventListener", fS, fE, fA)) {
+        if (!_aEL || (_eP && _eP.addEventListener !== _aEL && !zPP(_eP, "addEventListener", _aEL))) return fT();
+        an(_aEL, "addEventListener");
       }
-      if ((eM === "strict" || eM === "paranoid") && win?.EventTarget?.prototype && _isF(win.EventTarget.prototype.addEventListener) && isNativeNamed(win.EventTarget.prototype.addEventListener, "addEventListener", fS, fE, fA)) {
-        if (!_addEventListener || (_eP && _eP.addEventListener !== _addEventListener && !zPP(_eP, "addEventListener", _addEventListener))) return fT();
-        an(_addEventListener, "addEventListener");
-      }
-      if (_rPN) {
-        an(_rPN, "now");
-        if (typeof performance !== "undefined" && _isF(performance.now)) an(performance.now, "now");
-        if (typeof Performance !== "undefined" && Performance.prototype && _isF(Performance.prototype.now)) an(Performance.prototype.now, "now");
-      }
-      if (!_TE || !_isF(TextEncoder) || !_qf || !_tEP) return fT();
+      if (_rPN) { an(_rPN, "now"); if (_isF(_G.performance?.now)) an(_G.performance.now, "now"); if (_isF(_P(_gC("Performance"))?.now)) an(_P(_gC("Performance")).now, "now"); }
+      if (!_TE || !_gC("TextEncoder") || !_qf || !_tEP || !_Hd || !_gC("Headers") || !_hS || !_hG || !_hD || !_Wm || !_gC("WeakMap") || !_wmGet || !_wmSet || !_wM || !cwGet) return fT();
       ap(_TE, TextEncoder, "TextEncoder"); ap(_qf, _tEP.encode, "encode");
-      if (!_Hd || !_isF(Headers) || !_hS || !_hG || !_hD) return fT();
       ap(_Hd, Headers, "Headers"); an(_hS, "set"); an(_hG, "get"); an(_hD, "delete");
-      if (!_Wm || !_isF(WeakMap) || !_wmGet || !_wmSet || !_wM) return fT();
       ap(_Wm, WeakMap, "WeakMap"); ap(_wmGet, _wM.get, "get"); ap(_wmSet, _wM.set, "set");
-      if (_Wk) { if (!_isF(Worker) || Worker !== _Wk) return fT(); ap(_Wk, Worker, "Worker"); }
-      if (_Blob) { if (!_isF(Blob) || Blob !== _Blob) return fT(); ap(_Blob, Blob, "Blob"); }
-      if (_uCO) { if (!_URL || !_isF(URL) || URL !== _URL || URL.createObjectURL !== _uCO) return fT(); an(_uCO, "createObjectURL"); }
-      if (!cwGet) return fT();
+      if (_Wk) { if (_gC("Worker") !== _Wk) return fT(); ap(_Wk, Worker, "Worker"); }
+      if (_Blob) { if (_gC("Blob") !== _Blob) return fT(); ap(_Blob, Blob, "Blob"); }
+      if (_uCO) { if (!_URL || _gC("URL") !== _URL || URL.createObjectURL !== _uCO) return fT(); an(_uCO, "createObjectURL"); }
       an(cwGet, "contentWindow", true); if (_q8) an(_q8, "documentElement", true);
-      if (_El && _El.prototype && !_eG) return fT();
+      if (_El?.prototype && !_eG) return fT();
       if (_eG) an(_eG, "getAttribute"); if (_Ev) an(_Ev, "Event");
       if (_isTrustedGet) an(_isTrustedGet, "isTrusted", true); if (_eAS) an(_eAS, "attachShadow");
       if (_rSR) { an(_rSR, "[Symbol.replace]"); if (_sR) an(_rxP[_sR], "[Symbol.replace]"); }
+      if (_rSS) { an(_rSS, "[Symbol.split]"); if (_qd) an(_rxP[_qd], "[Symbol.split]"); }
+      if (win?.Intl?.DateTimeFormat) { if (!_DTF || !_dtfRO) return fT(); an(_DTF, "DateTimeFormat"); an(_dtfRO, "resolvedOptions"); }
       if (_Oa) {
-        const lO = typeof OfflineAudioContext === "function" ? OfflineAudioContext : (typeof webkitOfflineAudioContext === "function" ? webkitOfflineAudioContext : null);
-        if (lO !== _Oa || !_oSR) return fT();
+        if ((_gC("OfflineAudioContext") || _gC("webkitOfflineAudioContext")) !== _Oa || !_oSR) return fT();
         if (_oN) an(_Oa, _oN); an(_oSR, "startRendering");
-        if (_Oa.prototype && _isF(_Oa.prototype.startRendering)) an(_Oa.prototype.startRendering, "startRendering");
+        if (_isF(_P(_Oa)?.startRendering)) an(_P(_Oa).startRendering, "startRendering");
       }
-      for (let i = 0; i < mL; i++) if (!isNativeNamed(mF[i], mN[i], fS, fE, fA, mG[i])) return fT();
+      for (let i = 0; i < mL; i++) if (!_iN(mF[i], mN[i], fS, fE, fA, mG[i])) return fT();
       if (_isEmbeddedUnified && typeof __PS_ON_FRESH_REALM__ === "function") try { __PS_ON_FRESH_REALM__(fS, fE, win); } catch {}
       return { ok: true, tampered: false, frame, host, win, fToStr: fS, fExec: fE, cleanup };
     } catch { return { ok: false, tampered: true, frame, host, win: null, fToStr: null, fExec: null, cleanup }; }
@@ -940,22 +1100,34 @@ ${openBaseRealmCode}
     finally { if (realm && realm.cleanup) realm.cleanup(); }
   }
 
-  let _cdpCache = null, _cCT = 0, _lFT = -1, _fullAutoHit = false;
-  function sAG(fullScan) {
-    try {
-      for (let i = 0; i < _FAST_AUTOMATION_KEYS.length; i++) { const k = _FAST_AUTOMATION_KEYS[i]; if (k in window || k in document) return true; }
-      if (!fullScan) return false;
-      for (const arr of [_gopn(window), _gopn(document)]) for (let i = 0; i < arr.length; i++) if (rxTest(_SUS_AUTOMATION_RE, arr[i])) return true;
-    } catch {}
+  let _cdpCache = null, _cCT = 0, _lFT = -1, _fullAutoHit = false, _fullStealthHit = false;
+  const _isDom = (v) => _B(v && typeof v === "object" && (v.nodeType > 0 || (v.length >= 0 && v[0]?.nodeType > 0)));
+  function sSRDom() {
+    try { const rt = _q8 ? _ra(_q8, _dc, []) : _dc.documentElement; if (rt && (_q9(rt, "webdriver") !== null || _q9(rt, "selenium") !== null)) return true; } catch {}
+    try { for (let i = 0; i < _FAST_STEALTH_KEYS.length; i++) { const k = _FAST_STEALTH_KEYS[i]; if ((k in _wn && !_isDom(_wn[k])) || (k in _dc && !_isDom(_dc[k]))) return true; } } catch {}
     return false;
   }
+  function scanGlobals(fullScan) {
+    let a = false, r = sSRDom();
+    try {
+      for (let i = 0; i < _FAST_AUTOMATION_KEYS.length; i++) { const k = _FAST_AUTOMATION_KEYS[i]; if (k in _wn || k in _dc) { a = true; break; } }
+      if (fullScan && (!a || !r)) {
+        for (const obj of [_wn, _dc]) {
+          const arr = _gopn(obj);
+          for (let i = 0; i < arr.length; i++) { const k = arr[i]; if (!a && rxTest(_SUS_AUTOMATION_RE, k)) a = true; if (!r && rxTest(_STEALTH_RUNTIME_RE, k) && !_isDom(obj[k])) r = true; if (a && r) break; }
+          if (a && r) break;
+        }
+      }
+    } catch {}
+    return { a, r };
+  }
   function detectCdpActive(opts = false) {
-    const isObj = opts && typeof opts === "object", force = isObj ? Boolean(opts.skipCache) : Boolean(opts), allowFull = isObj ? Boolean(opts.allowFullScan) : Boolean(opts), now = _pN();
-    if (!force && !allowFull && _cdpCache && now - _cCT < ((_cdpCache.active || D_D) ? 15_000 : 2_000)) return _of({ ..._cdpCache });
-    const probe = probeCdpWithConsole(null, force), runtimeEnable = probe.tripped, needFull = allowFull || _lFT < 0 || (now - _lFT) >= 30_000, _sA = sAG(needFull);
-    if (needFull) { _lFT = now; _fullAutoHit = _sA; }
-    const automationGlobals = _sA || (!needFull && _fullAutoHit && (now - _lFT) < 30_000), webdriver = Boolean(navigator.webdriver);
-    _cdpCache = _of({ active: runtimeEnable || automationGlobals || webdriver || probe.consoleTampered, runtimeEnable, automationGlobals, webdriver, consoleTampered: probe.consoleTampered });
+    const o = opts && typeof opts === "object", f = o ? _B(opts.skipCache) : _B(opts), aF = o ? _B(opts.allowFullScan) : _B(opts), now = _pN();
+    if (!f && !aF && _cdpCache && now - _cCT < ((_cdpCache.active || D_D) ? 15_000 : 2_000) && (_lFT < 0 || (now - _lFT) < 30_000)) return _of({ ..._cdpCache });
+    const p = probeCdpWithConsole(null, f), rE = p.tripped, nF = aF || _lFT < 0 || (now - _lFT) >= 30_000, g = scanGlobals(nF);
+    if (nF) { _lFT = now; _fullAutoHit = g.a; _fullStealthHit = g.r; }
+    const aG = g.a || (!nF && _fullAutoHit && (now - _lFT) < 30_000), rI = g.r || (!nF && _fullStealthHit && (now - _lFT) < 30_000), wd = _B(_nv.webdriver);
+    _cdpCache = _of({ active: rE || aG || rI || wd || p.consoleTampered, runtimeEnable: rE, automationGlobals: aG, runtimeInjection: rI, webdriver: wd, consoleTampered: p.consoleTampered });
     _cCT = now;
     if (_isEmbeddedUnified && typeof __PS_SYNC_CDP__ === "function") try { __PS_SYNC_CDP__(_cdpCache.active, _cCT); } catch {}
     return _of({ ..._cdpCache });
@@ -971,12 +1143,16 @@ ${openBaseRealmCode}
     const mkBox = (v) => { const b = _oc(null); b.v = v; return b; };
     return mkSP((resolve) => {
       const _vj = (v) => resolve(mkBox(v));
-      if (!_setTimeout || !_Wk || !_Blob || !_URL || !_uCO || !_uRV) { _vj(null); return; }
+      if (!_sTo || !_Wk || !_Blob || !_URL || !_uCO || !_uRV) { _vj(null); return; }
       let url = null, w = null, tm = null, settled = false;
       const done = (val) => {
         if (settled) return; settled = true;
-        if (tm !== null && _cT) try { _ra(_cT, window, [tm]); } catch {}
-        if (w) { try { if (_wTm) _ra(_wTm, w, []); else w.terminate(); } catch {} w = null; }
+        if (tm !== null && _cT) try { _ra(_cT, _wn, [tm]); } catch {}
+        if (w) {
+          try { w.onmessage = w.onerror = w.onmessageerror = null; } catch {}
+          try { if (_wTm) _ra(_wTm, w, []); else w.terminate(); } catch {}
+          w = null;
+        }
         if (url && _uRV) { try { _ra(_uRV, _URL, [url]); } catch {} url = null; }
         _vj(val);
       };
@@ -984,312 +1160,354 @@ ${openBaseRealmCode}
         const src = ${JSON.stringify(workerProbeSrc)};
         url = _ra(_uCO, _URL, [new _Blob([src], { type: "application/javascript" })]);
         w = new _Wk(url);
-        tm = _setTimeout ? _ra(_setTimeout, window, [() => done(null), timeoutMs]) : null;
+        tm = _sTo ? _ra(_sTo, _wn, [() => done(null), timeoutMs]) : null;
         if (_ra(_hO, w, ["postMessage"]) || _ra(_hO, w, ["onmessage"])) { done(null); return; }
-        w.onmessage = (ev) => done(ev.data || null);
-        w.onerror = (ev) => { if (ev && _isF(ev.preventDefault)) ev.preventDefault(); done(null); };
+        const onMsg = (ev) => done(ev?.data || null);
+        const onErr = (ev) => { if (ev && _isF(ev.preventDefault)) ev.preventDefault(); done(null); };
+        if (_aEL && _Et && w instanceof _Et) {
+          _ra(_aEL, w, ["message", onMsg]);
+          _ra(_aEL, w, ["error", onErr]);
+          _ra(_aEL, w, ["messageerror", onErr]);
+        } else {
+          w.onmessage = onMsg; w.onerror = onErr; w.onmessageerror = onErr;
+        }
         if (_wPM) _ra(_wPM, w, [1]); else w.postMessage(1);
       } catch { done(null); }
     }, mkBox(null));
   }
 
   async function runHardwareProbes({ antiCdp = _DC, mode = DM, allowDevTools = D_D } = {}) {
-    const t0 = _pN(), wP = pWW(900), rPl = String(navigator.platform || ""), cdpW = cWF(mode, antiCdp, allowDevTools);
-    const d = { webdriver: Boolean(navigator.webdriver), freshIframeWebdriver: false, automationGlobalArtifact: false, cdpRuntimeEnable: false, softwareWebglHeadless: false, webdriverGetterSpoofed: false, nativeFunctionTampered: false, workerRealmContradiction: false, workerOk: false, canvas2dUniqueColors: 1, canvas2dRepeatDiff: 0, offscreenCanvasUniqueColors: 1, webglClearUniqueColors: 1, webglHardwareLie: false, webglRenderer: "", silentAudioNonZeroSamples: 0, domRectSubpixelDrift: false, domRectDelta: 0, osFontLie: false, viewportGeometryImpossibility: false, engineCoherenceLie: false, platform: _ra(_sSl, stripPipes(rPl), [0, 48]), probeMs: 0 };
-    let sc = 0, fl = 0, iGk = /Firefox\\//.test(navigator.userAgent), isBrave = false, fRlm = null;
-    const rs = [], mkT = () => { d.nativeFunctionTampered = true; }, mkWT = () => { d.webdriverGetterSpoofed = d.nativeFunctionTampered = true; };
+    const _rTz = () => { try { return _DTF && _dtfRO ? _St(_ra(_dtfRO, new _DTF(), [])?.timeZone || "") : _St(Intl.DateTimeFormat().resolvedOptions().timeZone || ""); } catch { return ""; } };
+    const t0 = _pN(), _mLg0 = _St(_nv.language || ""), _mTz0 = _rTz(), wP = pWW(900), rPl = _St(_nv.platform || ""), cdpW = cWF(mode, antiCdp, allowDevTools);
+    const d = { webdriver: _B(_nv.webdriver), freshIframeWebdriver: false, automationGlobalArtifact: false, cdpRuntimeEnable: false, softwareWebglHeadless: false, webdriverGetterSpoofed: false, nativeFunctionTampered: false, workerRealmContradiction: false, workerOk: false, canvas2dUniqueColors: 1, canvas2dRepeatDiff: 0, offscreenCanvasUniqueColors: 1, webglClearUniqueColors: 1, webglHardwareLie: false, webglRenderer: "", silentAudioNonZeroSamples: 0, domRectSubpixelDrift: false, domRectDelta: 0, osFontLie: false, viewportGeometryImpossibility: false, engineCoherenceLie: false, engineIdentityContradiction: false, uaDataLie: false, mediaGeometryContradiction: false, runtimeInjectionLeak: false, hardwareSpecLie: false, platform: _sl(stripPipes(rPl), 0, 48), probeMs: 0 };
+    let sc = 0, fl = 0, iGk = /Firefox\\//.test(_nv.userAgent), isBrave = false, fRlm = null, wCdp = false;
+    let _hBC = false, _hGC = false, _hRC = false, _hMI = false, _hOC = false, _fUD = null, _fEL = 0, _fES = "";
+    const rs = [], hit = (p, b, r) => { sc += p; fl |= b; rs.push(r); }, mkT = () => { d.nativeFunctionTampered = true; }, mkWT = () => { d.webdriverGetterSpoofed = d.nativeFunctionTampered = true; };
     try {
       fRlm = openVerifiedFreshRealm(mode);
-      const fW = fRlm.win, fTS = fRlm.fToStr || _fTS, fE = fRlm.fExec || _rE;
+      const fW = fRlm.win, fTS = fRlm.fToStr || _fTS, fE = fRlm.fExec || _rE, wP2 = (k) => fW?.[k]?.prototype;
       try {
-        const fCS = fW?.CSS && _isF(fW.CSS.supports) ? fW.CSS.supports : null, mCS = typeof CSS !== "undefined" && CSS && _isF(CSS.supports) ? CSS.supports : null;
-        if ((fCS && (!mCS || !isNativeNamed(mCS, "supports", fTS, fE, _ra))) || (!fCS && mCS && !isNativeNamed(mCS, "supports", fTS, fE, _ra))) mkT();
-        if (!iGk && fCS && isNativeNamed(fCS, "supports", fTS, fE, _ra)) iGk = Boolean(_ra(fCS, fW.CSS, ["-moz-appearance", "none"]));
+        const fCS = _isF(fW?.CSS?.supports) ? fW.CSS.supports : null, mCS = _isF(_G.CSS?.supports) ? _G.CSS.supports : null;
+        if ((fCS && (!mCS || !_iN(mCS, "supports", fTS, fE, _ra))) || (!fCS && mCS && !_iN(mCS, "supports", fTS, fE, _ra))) mkT();
+        const uCS = (fCS && _iN(fCS, "supports", fTS, fE, _ra)) ? fCS : ((mCS && _iN(mCS, "supports", fTS, fE, _ra)) ? mCS : null), uCO = uCS === fCS ? fW.CSS : (uCS === mCS ? CSS : null);
+        if (uCS && uCO) { _hRC = _B(_ra(uCS, uCO, ["display", "block"]) && !_ra(uCS, uCO, ["-vb-nonexistent-prop", "1"])); _hGC = _B(_ra(uCS, uCO, ["-moz-appearance", "none"])); _hBC = _B(_hRC && _ra(uCS, uCO, ["-webkit-app-region", "drag"])); if (!iGk && _hGC) iGk = true; }
+      } catch { mkT(); }
+      const _sn = (u) => {
+        if (!u || typeof u !== "object") return null;
+        const b = [], r = u.brands, rL = r && _isN(r.length) ? _mMn(r.length, 32) : 0;
+        for (let i = 0; i < rL; i++) { const it = r[i]; if (it) b[b.length] = { b: _St(it.brand || ""), v: _St(it.version || "") }; }
+        return { b, p: _St(u.platform || ""), m: u.mobile };
+      };
+      let _iU = null, _mU = null, _mF2 = false;
+      try {
+        const rW = fW || _wn;
+        _hMI = typeof rW.mozInnerScreenX === "number";
+        _hOC = typeof rW.navigator?.oscpu === "string";
+        if (_isF(rW.eval)) _fEL = _ra(fTS, rW.eval, []).length;
+        _fES = _sl(_St(new (rW.Error || _Error)("x").stack || ""), 0, 4096);
+        _iU = _sn(fW?.navigator?.userAgentData);
+      } catch {}
+      try {
+        if (_B((_gP(_nv) && _gP(_nv) !== _oP) || _Nav?.prototype) && _gopd(_nv, "userAgentData")) mkT();
+        _mU = _sn(_nv.userAgentData);
+      } catch { _mF2 = true; }
+      if (_mF2 && _iU) mkT();
+      if (_mU || _iU) {
+        const bs = [], addB = (s) => { if (s) for (let i = 0; i < s.b.length; i++) bs[bs.length] = s.b[i]; };
+        addB(_iU); addB(_mU);
+        const mP = _mU ? _mU.p : "", iP = _iU ? _iU.p : "", mPl = _lo(mP), iPl = _lo(iP), aD = (_nv.maxTouchPoints || 0) > 0 && mPl === "linux" && iPl === "android";
+        _fUD = { b: bs, p: iP || mP || "", m: _iU ? _iU.m : _mU.m, mm: _B((mP && iP && mPl !== iPl && !aD) || (_mU && _iU && iP && typeof _mU.m === "boolean" && typeof _iU.m === "boolean" && _mU.m !== _iU.m && !aD)) };
+      }
+      try {
+        const mBO = _gopd(_nv, "brave"), fBO = fW?.navigator ? _gopd(fW.navigator, "brave") : null, mB = _nv.brave, fB = fW?.navigator?.brave;
+        if (fB && _isF(fB.isBrave)) { if (!_iN(fB.isBrave, "isBrave", fTS, fE, _ra) || !(mB && _isF(mB.isBrave) && _iN(mB.isBrave, "isBrave", fTS, fE, _ra)) || _B(mBO) !== _B(fBO)) mkT(); else isBrave = true; }
+        else if (mBO || mB !== _U) mkT();
       } catch { mkT(); }
       try {
-        const mBO = _gopd(navigator, "brave"), fBO = fW?.navigator ? _gopd(fW.navigator, "brave") : null, mB = navigator.brave, fB = fW?.navigator ? fW.navigator.brave : undefined;
-        if (fB && _isF(fB.isBrave)) {
-          if (!isNativeNamed(fB.isBrave, "isBrave", fTS, fE, _ra) || !(mB && _isF(mB.isBrave) && isNativeNamed(mB.isBrave, "isBrave", fTS, fE, _ra)) || Boolean(mBO) !== Boolean(fBO)) mkT();
-          else isBrave = true;
-        } else if (mBO || mB !== undefined) mkT();
-      } catch { mkT(); }
-      try {
-        if (fW && fW.navigator) {
+        if (fW?.navigator) {
           if (_gopd(fW.navigator, "webdriver")) mkWT();
-          const fNP = _gP(fW.navigator), fOP = fW.Object ? fW.Object.prototype : null;
-          if (fW.Navigator?.prototype && fNP !== fW.Navigator.prototype) mkWT();
-          if (fW.Navigator?.prototype || (fNP && fNP !== fOP)) {
-            const fWD = _gopd(fNP, "webdriver");
-            if (!fWD || !_isF(fWD.get) || !isNativeNamed(fWD.get, "webdriver", fTS, fE, _ra, true)) mkWT();
-          }
-          d.freshIframeWebdriver = Boolean(fW.navigator.webdriver);
+          const fNP = _gP(fW.navigator), fOP = fW.Object?.prototype || null;
+          if (wP2("Navigator") && fNP !== wP2("Navigator")) mkWT();
+          if (wP2("Navigator") || (fNP && fNP !== fOP)) { const fWD = _gopd(fNP, "webdriver"); if (!fWD || !_isF(fWD.get) || !_iN(fWD.get, "webdriver", fTS, fE, _ra, true)) mkWT(); }
+          d.freshIframeWebdriver = _B(fW.navigator.webdriver);
         }
       } catch { mkWT(); }
-      if (antiCdp && (d.webdriver || d.freshIframeWebdriver)) { sc += 4; fl |= 64; rs.push("WEBDRIVER_FLAG"); }
+      if (antiCdp && (d.webdriver || d.freshIframeWebdriver)) hit(4, 64, "WEBDRIVER_FLAG");
       try {
-        for (const ks of [_gopn(window), _gopn(document)]) {
-          for (let i = 0; i < ks.length && !d.automationGlobalArtifact; i++) if (_ra(fE, _SUS_AUTOMATION_RE, [ks[i]]) !== null) d.automationGlobalArtifact = true;
-        }
-        if (antiCdp && d.automationGlobalArtifact) { sc += 4; fl |= 256; rs.push("AUTOMATION_GLOBAL_ARTIFACT"); }
+        for (const obj of [_wn, _dc]) { const ks = _gopn(obj); for (let i = 0; i < ks.length; i++) {
+          if (!d.automationGlobalArtifact && _ra(fE, _SUS_AUTOMATION_RE, [ks[i]]) !== null) d.automationGlobalArtifact = true;
+          if (!d.runtimeInjectionLeak && _ra(fE, _STEALTH_RUNTIME_RE, [ks[i]]) !== null && !_isDom(obj[ks[i]])) d.runtimeInjectionLeak = true;
+        } }
+        if (!d.runtimeInjectionLeak && (sSRDom() || _ra(fE, _EVAL_STACK_LEAK_RE, [_fES]) !== null || _ra(fE, _EVAL_STACK_LEAK_RE, [_St(new _Error("x").stack || "")]) !== null)) d.runtimeInjectionLeak = true;
+        if (antiCdp && d.automationGlobalArtifact) hit(4, 256, "AUTOMATION_GLOBAL_ARTIFACT");
+        if (antiCdp && d.runtimeInjectionLeak) hit(4, 524288, "RUNTIME_INJECTION_LEAK");
       } catch {}
       const cPR = antiCdp ? probeCdpWithConsole(fRlm, true) : { tripped: false, consoleTampered: false };
-      d.cdpRuntimeEnable = Boolean(antiCdp && cPR.tripped);
+      d.cdpRuntimeEnable = _B(antiCdp && cPR.tripped);
       if (antiCdp) {
-        const nowC = _pN(), act = d.cdpRuntimeEnable || d.automationGlobalArtifact || d.webdriver || d.freshIframeWebdriver || cPR.consoleTampered;
-        _lFT = nowC; _fullAutoHit = Boolean(d.automationGlobalArtifact);
+        const nowC = _pN(), act = d.cdpRuntimeEnable || d.automationGlobalArtifact || d.runtimeInjectionLeak || d.webdriver || d.freshIframeWebdriver || cPR.consoleTampered;
+        _lFT = nowC; _fullAutoHit = _B(d.automationGlobalArtifact); _fullStealthHit = _B(d.runtimeInjectionLeak);
         if (act || !(_cdpCache && _cdpCache.active && _cCT >= 0 && nowC >= _cCT && (nowC - _cCT) < 15_000)) {
-          _cdpCache = _of({ active: act, runtimeEnable: d.cdpRuntimeEnable, automationGlobals: d.automationGlobalArtifact, webdriver: d.webdriver || d.freshIframeWebdriver, consoleTampered: cPR.consoleTampered });
+          _cdpCache = _of({ active: act, runtimeEnable: d.cdpRuntimeEnable, automationGlobals: d.automationGlobalArtifact, runtimeInjection: d.runtimeInjectionLeak, webdriver: d.webdriver || d.freshIframeWebdriver, consoleTampered: cPR.consoleTampered });
           _cCT = nowC;
           if (_isEmbeddedUnified && typeof __PS_SYNC_CDP__ === "function") try { __PS_SYNC_CDP__(_cdpCache.active, _cCT); } catch {}
         }
       }
       if (!fRlm.ok || fRlm.tampered || cPR.consoleTampered || _bridgeTampered) mkT();
-      if (!d.nativeFunctionTampered && fW && fW.console) {
-        try { if (!_isF(fW.console.debug) || fW.console.debug.name !== "debug" || !isNativeNamed(fW.console.debug, "debug", fTS, fE)) mkT(); }
-        catch { mkT(); }
+      if (!d.nativeFunctionTampered && fW?.console) {
+        try { if (!_isF(fW.console.debug) || fW.console.debug.name !== "debug" || !_iN(fW.console.debug, "debug", fTS, fE)) mkT(); } catch { mkT(); }
       }
       let mNP = null;
       try {
-        mNP = _gP(navigator);
-        const nGM = (fW && fW.Navigator && (typeof Navigator !== "function" || !_Nav || Navigator !== _Nav)) || (_Nav && (typeof Navigator !== "function" || Navigator !== _Nav));
-        if (nGM || (_Nav && _Nav.prototype && mNP !== _Nav.prototype)) mkWT();
-        const nPT = (mNP && mNP !== _oP) ? mNP : (_Nav ? _Nav.prototype : null), hNP = Boolean(nPT);
-        const wdOwn = _gopd(navigator, "webdriver"), wdP = hNP ? _gopd(nPT, "webdriver") : null;
-        if (wdOwn || (hNP && (!wdP || !_isF(wdP.get)))) d.webdriverGetterSpoofed = true;
-        else if (wdP && _isF(wdP.get)) {
-          try { if (!isNativeNamed(wdP.get, "webdriver", fTS, fE, _ra, true)) d.webdriverGetterSpoofed = true; }
-          catch { d.webdriverGetterSpoofed = true; }
-        }
+        mNP = _gP(_nv);
+        if ((fW?.Navigator && (!_Nav || _gC("Navigator") !== _Nav)) || (_Nav && _gC("Navigator") !== _Nav) || (_P(_Nav) && mNP !== _P(_Nav))) mkWT();
+        const nPT = (mNP && mNP !== _oP) ? mNP : _P(_Nav), wdOwn = _gopd(_nv, "webdriver"), wdP = nPT ? _gopd(nPT, "webdriver") : null;
+        if (wdOwn || (nPT && (!wdP || !_isF(wdP.get)))) d.webdriverGetterSpoofed = true;
+        else if (wdP && _isF(wdP.get)) { try { if (!_iN(wdP.get, "webdriver", fTS, fE, _ra, true)) d.webdriverGetterSpoofed = true; } catch { d.webdriverGetterSpoofed = true; } }
       } catch { mkWT(); }
-      if (d.webdriverGetterSpoofed) { sc += 4; fl |= 512; rs.push("WEBDRIVER_GETTER_SPOOFED"); }
+      if (d.webdriverGetterSpoofed) hit(4, 512, "WEBDRIVER_GETTER_SPOOFED");
       try {
-        const nPT2 = (mNP && mNP !== _oP) ? mNP : (_Nav ? _Nav.prototype : null), hNP2 = Boolean(nPT2), nPD = hNP2 ? _gopd(nPT2, "platform") : null, nUD = hNP2 ? _gopd(nPT2, "userAgent") : null;
-        if (hNP2 && (_gopd(navigator, "platform") || _gopd(navigator, "userAgent") || _gopd(navigator, "permissions") || !nPD || !_isF(nPD.get) || !nUD || !_isF(nUD.get))) mkT();
-        for (const [gn, cap, live] of [
-          ["HTMLCanvasElement", _HCE, typeof HTMLCanvasElement === "function" ? HTMLCanvasElement : null],
-          ["CanvasRenderingContext2D", _C2, typeof CanvasRenderingContext2D === "function" ? CanvasRenderingContext2D : null],
-          ["WebGLRenderingContext", _W1, typeof WebGLRenderingContext === "function" ? WebGLRenderingContext : null],
-          ["WebGL2RenderingContext", _W2, typeof WebGL2RenderingContext === "function" ? WebGL2RenderingContext : null],
-          ["AudioBuffer", _ABf, typeof AudioBuffer === "function" ? AudioBuffer : null],
-          ["BaseAudioContext", _BAC, typeof BaseAudioContext === "function" ? BaseAudioContext : null],
-          ["HTMLElement", _He, typeof HTMLElement === "function" ? HTMLElement : null],
-        ]) if ((fW && fW[gn] && (!cap || live !== cap)) || (cap && live !== cap)) mkT();
-        let cTDU = _HCE?.prototype?.toDataURL || null, cGID = _C2?.prototype?.getImageData || null;
-        if (!cTDU && document && _isF(document.createElement)) {
-          const cP = _gP(document.createElement("canvas"));
-          if (cP && cP !== _oP && _isF(cP.toDataURL)) { mkT(); cTDU = cP.toDataURL; }
+        const nPT2 = (mNP && mNP !== _oP) ? mNP : _P(_Nav), nPD = nPT2 ? _gopd(nPT2, "platform") : null, nUD = nPT2 ? _gopd(nPT2, "userAgent") : null;
+        if (nPT2 && (_gopd(_nv, "platform") || _gopd(_nv, "userAgent") || _gopd(_nv, "permissions") || !nPD || !_isF(nPD.get) || !nUD || !_isF(nUD.get))) mkT();
+        for (const [gn, cap] of [["HTMLCanvasElement", _HCE], ["CanvasRenderingContext2D", _C2], ["WebGLRenderingContext", _W1], ["WebGL2RenderingContext", _W2], ["AudioBuffer", _ABf], ["BaseAudioContext", _BAC], ["HTMLElement", _He]]) {
+          const live = _gC(gn); if ((fW?.[gn] && (!cap || live !== cap)) || (cap && live !== cap)) mkT();
         }
+        let cTDU = _P(_HCE)?.toDataURL || null, cGID = _c2?.getImageData || null;
+        if (!cTDU && _dc && _isF(_dc.createElement)) { const cP = _gP(_dc.createElement("canvas")); if (cP && cP !== _oP && _isF(cP.toDataURL)) { mkT(); cTDU = cP.toDataURL; } }
         const cfF = _oc(null), cfN = _oc(null), cfG = _oc(null); let cfL = 0;
-        const aC = (fn, nm, g = false) => { cfF[cfL] = fn; cfN[cfL] = nm; cfG[cfL] = Boolean(g); cfL++; };
+        const aC = (fn, nm, g = false) => { cfF[cfL] = fn; cfN[cfL] = nm; cfG[cfL] = _B(g); cfL++; };
         const aF = (mF, fF, nm, g = false) => { if (_isF(fF) && !_isF(mF)) { mkT(); return; } if (_isF(mF)) aC(mF, nm, g); };
-        const cP = (cap, lo, fc, m) => { const ff = fW?.[fc]?.prototype?.[m]; aF(cap, ff, m); aF(lo?.[m], ff, m); };
-        aC(_fTS, "toString");
+        const cP = (cap, lo, fc, m) => { const ff = wP2(fc)?.[m]; aF(cap, ff, m); aF(lo?.[m], ff, m); };
+        for (const [f, n, g] of [[_fTS, "toString"], [_rE, "exec"], [_rxP.exec, "exec"], [_rxP.test, "test"], [_Ob.defineProperty, "defineProperty"], [_Ob.getOwnPropertyDescriptor, "getOwnPropertyDescriptor"], [_Sy?.for || null, "for"], [nPD?.get, "platform", 1], [nUD?.get, "userAgent", 1]]) aC(f, n, g);
         if (_fP.toString === _fTS || !zTSP(_fP.toString)) aC(_fP.toString, "toString");
-        aC(_rE, "exec"); aC(_rxP.exec, "exec"); aC(_rxP.test, "test");
-        aC(_Ob.defineProperty, "defineProperty"); aC(_Ob.getOwnPropertyDescriptor, "getOwnPropertyDescriptor");
-        aC(_Sy ? _Sy.for : null, "for");
-        aF(cTDU, fW?.HTMLCanvasElement?.prototype?.toDataURL, "toDataURL");
-        cP(_cGC, _HCE?.prototype, "HTMLCanvasElement", "getContext");
-        aF(cGID, fW?.CanvasRenderingContext2D?.prototype?.getImageData, "getImageData");
-        aF(_cGI, fW?.CanvasRenderingContext2D?.prototype?.getImageData, "getImageData");
-        cP(_cFR, _C2?.prototype, "CanvasRenderingContext2D", "fillRect");
+        aF(cTDU, wP2("HTMLCanvasElement")?.toDataURL, "toDataURL");
+        cP(_cGC, _P(_HCE), "HTMLCanvasElement", "getContext");
+        aF(cGID, wP2("CanvasRenderingContext2D")?.getImageData, "getImageData");
+        aF(_cGI, wP2("CanvasRenderingContext2D")?.getImageData, "getImageData");
+        cP(_cFR, _c2, "CanvasRenderingContext2D", "fillRect");
         cP(_wPM, _wPr, "Worker", "postMessage"); cP(_wTm, _wPr, "Worker", "terminate");
-        cP(_aCD, _ABf?.prototype, "AudioBuffer", "getChannelData");
-        for (const [cap, m] of [[_oCB, "createBuffer"], [_oBS, "createBufferSource"]]) {
-          const ff = fW?.OfflineAudioContext?.prototype?.[m] || fW?.BaseAudioContext?.prototype?.[m];
-          aF(cap, ff, m); aF(_Oa?.prototype?.[m] || _BAC?.prototype?.[m], ff, m);
-        }
-        aC(nPD?.get, "platform", true); aC(nUD?.get, "userAgent", true);
-        aF(navigator.permissions?.query, fW?.Permissions?.prototype?.query || fW?.navigator?.permissions?.query, "query");
-        for (const [cap, m] of [[_g1P, "getParameter"], [_g1R, "readPixels"], [_g1E, "getExtension"], [_g1S, "getSupportedExtensions"]]) cP(cap, _W1?.prototype, "WebGLRenderingContext", m);
-        for (const [cap, m] of [[_g2P, "getParameter"], [_gl2ReadPixels, "readPixels"], [_g2E, "getExtension"], [_gl2GetSuppExts, "getSupportedExtensions"]]) cP(cap, _W2?.prototype, "WebGL2RenderingContext", m);
-        aF(_El?.prototype?.getBoundingClientRect, fW?.Element?.prototype?.getBoundingClientRect, "getBoundingClientRect");
-        const fOW = fW?.HTMLElement?.prototype ? (_gopd(fW.HTMLElement.prototype, "offsetWidth")?.get || null) : null;
-        const lOW = _He?.prototype ? (_gopd(_He.prototype, "offsetWidth")?.get || null) : null;
+        cP(_aCD, _P(_ABf), "AudioBuffer", "getChannelData");
+        for (const [cap, m] of [[_oCB, "createBuffer"], [_oBS, "createBufferSource"]]) { const ff = wP2("OfflineAudioContext")?.[m] || wP2("BaseAudioContext")?.[m]; aF(cap, ff, m); aF(_oA?.[m] || _bP?.[m], ff, m); }
+        aF(_nv.permissions?.query, wP2("Permissions")?.query || fW?.navigator?.permissions?.query, "query");
+        for (const [cap, m] of [[_g1P, "getParameter"], [_g1R, "readPixels"], [_g1E, "getExtension"], [_g1S, "getSupportedExtensions"]]) cP(cap, _g1, "WebGLRenderingContext", m);
+        for (const [cap, m] of [[_g2P, "getParameter"], [_gl2ReadPixels, "readPixels"], [_g2E, "getExtension"], [_gl2GetSuppExts, "getSupportedExtensions"]]) cP(cap, _g2, "WebGL2RenderingContext", m);
+        aF(_qb?.getBoundingClientRect, wP2("Element")?.getBoundingClientRect, "getBoundingClientRect");
+        const fOW = _gp(wP2("HTMLElement"), "offsetWidth"), lOW = _gp(_P(_He), "offsetWidth");
         aF(_oWG, fOW, "offsetWidth", true); aF(lOW, fOW, "offsetWidth", true);
-        const _cN = (o, fo, ns) => { if (!o || !fo) return; for (let j = 0; j < ns.length; j++) { const n = ns[j], f = o[n], ff = fo[n]; if (_isF(ff)) { if (("prototype" in ff) || !isNativeNamed(ff, n, fTS, fE, _ra) || !_isF(f) || ("prototype" in f)) { mkT(); break; } aC(f, n); } } };
-        if (typeof SubtleCrypto === "function" && SubtleCrypto.prototype) {
-          _cN(SubtleCrypto.prototype, fW?.SubtleCrypto?.prototype, "decrypt,encrypt,wrapKey,unwrapKey,generateKey,exportKey,importKey,deriveBits,deriveKey,verify,sign,digest".split(","));
-          const sb = typeof crypto !== "undefined" && crypto && crypto.subtle;
-          if (sb && fW?.SubtleCrypto?.prototype && (_gP(sb) !== SubtleCrypto.prototype || _ra(_hO, sb, ["decrypt"]) || _ra(_hO, sb, ["importKey"]) || _ra(_hO, sb, ["deriveKey"]))) mkT();
+        if (_isF(fW?.matchMedia)) { aF(_wMM, fW.matchMedia, "matchMedia"); aF(_wn.matchMedia, fW.matchMedia, "matchMedia"); }
+        const fMQM = _gp(wP2("MediaQueryList"), "matches");
+        if (_isF(fMQM)) { aF(_mqlM, fMQM, "matches", true); aF(_gp(_P(_gC("MediaQueryList")), "matches"), fMQM, "matches", true); }
+        const fCENS = wP2("Document")?.createElementNS;
+        if (_isF(fCENS)) { aF(_dCENS, fCENS, "createElementNS"); aF(_qh?.createElementNS, fCENS, "createElementNS"); }
+        const fGTL = wP2("SVGGeometryElement")?.getTotalLength || wP2("SVGPathElement")?.getTotalLength;
+        if (_isF(fGTL)) aF(_svgGTL, fGTL, "getTotalLength");
+        const _cN = (o, fo, ns) => { if (!o || !fo) return; for (let j = 0; j < ns.length; j++) { const n = ns[j], f = o[n], ff = fo[n]; if (_isF(ff)) { if (("prototype" in ff) || !_iN(ff, n, fTS, fE, _ra) || !_isF(f) || ("prototype" in f)) { mkT(); break; } aC(f, n); } } };
+        if (_P(_gC("SubtleCrypto"))) {
+          _cN(SubtleCrypto.prototype, wP2("SubtleCrypto"), "decrypt,encrypt,wrapKey,unwrapKey,generateKey,exportKey,importKey,deriveBits,deriveKey,verify,sign,digest".split(","));
+          const sb = _G.crypto?.subtle;
+          if (sb && wP2("SubtleCrypto") && (_gP(sb) !== SubtleCrypto.prototype || _ra(_hO, sb, ["decrypt"]) || _ra(_hO, sb, ["importKey"]) || _ra(_hO, sb, ["deriveKey"]))) mkT();
         }
-        _cN(typeof Response === "function" && Response.prototype, fW?.Response?.prototype, ["arrayBuffer", "text", "json", "blob", "clone"]);
-        _cN(typeof TextDecoder === "function" && TextDecoder.prototype, fW?.TextDecoder?.prototype, ["decode"]);
-        _cN(typeof JSON !== "undefined" && JSON, fW?.JSON, ["parse", "stringify"]);
-        _cN(_URL, fW?.URL, ["createObjectURL", "revokeObjectURL"]);
-        _cN(typeof DOMParser === "function" && DOMParser.prototype, fW?.DOMParser?.prototype, ["parseFromString"]);
-        _cN(typeof WebAssembly !== "undefined" && WebAssembly, fW?.WebAssembly, ["instantiate", "instantiateStreaming", "compile"]);
+        for (const [o, fo, ns] of [[_P(_gC("Response")), wP2("Response"), ["arrayBuffer", "text", "json", "blob", "clone"]], [_P(_gC("TextDecoder")), wP2("TextDecoder"), ["decode"]], [_G.JSON, fW?.JSON, ["parse", "stringify"]], [_URL, fW?.URL, ["createObjectURL", "revokeObjectURL"]], [_P(_gC("DOMParser")), wP2("DOMParser"), ["parseFromString"]], [_G.WebAssembly, fW?.WebAssembly, ["instantiate", "instantiateStreaming", "compile"]]]) _cN(o, fo, ns);
         for (let i = 0; i < cfL && !d.nativeFunctionTampered; i++) {
           const fn = cfF[i], en = cfN[i], re = cfG[i] ? _q2 : _NATIVE_FN_RE;
           if (!_isF(fn)) continue;
-          try {
-            const s1 = _ra(_fTS, fn, []), s2 = _ra(fTS, fn, []), m1 = _ra(fE, re, [s1]), m2 = _ra(fE, re, [s2]);
-            if (m1 === null || m2 === null || m1[1] !== en || m2[1] !== en || s1 !== s2) { mkT(); break; }
-          } catch { mkT(); break; }
+          try { const s1 = _ra(_fTS, fn, []), s2 = _ra(fTS, fn, []), m1 = _ra(fE, re, [s1]), m2 = _ra(fE, re, [s2]); if (m1 === null || m2 === null || m1[1] !== en || m2[1] !== en || s1 !== s2) { mkT(); break; } } catch { mkT(); break; }
         }
       } catch { mkT(); }
-      if (d.nativeFunctionTampered) { sc += 4; fl |= 1024; rs.push("NATIVE_FUNCTION_TAMPERED"); }
-    } catch { mkT(); sc += 4; fl |= 1024; rs.push("NATIVE_FUNCTION_TAMPERED"); }
-    finally { if (fRlm && fRlm.cleanup) fRlm.cleanup(); }
+      if (d.nativeFunctionTampered) hit(4, 1024, "NATIVE_FUNCTION_TAMPERED");
+    } catch { mkT(); hit(4, 1024, "NATIVE_FUNCTION_TAMPERED"); }
+    finally { if (fRlm?.cleanup) fRlm.cleanup(); fRlm = null; }
 
-    const _ua = navigator.userAgent || "";
-    const isSaf = (/safari/i.test(_ua) && !/chrome|android/i.test(_ua)) || (/AppleWebKit\\//i.test(_ua) && /iPhone|iPad|iPod/i.test(_ua) && !/Chrome|Android/i.test(_ua)) || (/AppleWebKit\\//i.test(_ua) && /Macintosh/i.test(_ua) && (navigator.maxTouchPoints || 0) > 1 && !/Chrome|Android/i.test(_ua));
-    const _v15 = (() => { try { return new Date().getTimezoneOffset() === 0; } catch { return false; } })();
-    const cNt = () => !d.webdriver && !d.freshIframeWebdriver && !d.automationGlobalArtifact && !d.webdriverGetterSpoofed && !d.nativeFunctionTampered && cPo();
+    const _ua = _nv.userAgent || "", _uW = /Windows NT/i.test(_ua), _uM = /Macintosh/i.test(_ua), _uA = /Android/i.test(_ua), _uI = /iPhone|iPad|iPod/i.test(_ua), _uX = /Linux/i.test(_ua) && !_uA, _uSm = /iPhone/i.test(_ua) || (_uA && /Mobile/i.test(_ua)), _mt = _nv.maxTouchPoints || 0;
+    const isSaf = (/safari/i.test(_ua) && !/chrome|android/i.test(_ua)) || (/AppleWebKit\\//i.test(_ua) && (_uI || (_uM && _mt > 1)) && !/Chrome|Android/i.test(_ua));
+    const root = _dc.documentElement || _dc.body;
+    const audP = (() => {
+      try {
+        if (!_Oa || !_sTo) return null;
+        const ac = new _Oa(1, 512, 44100), buf = _oCB ? _ra(_oCB, ac, [1, 512, 44100]) : ac.createBuffer(1, 512, 44100), src = _oBS ? _ra(_oBS, ac, []) : ac.createBufferSource();
+        src.buffer = buf; src.connect(ac.destination); src.start(0);
+        return withTimeout(_oSR ? _ra(_oSR, ac, []) : ac.startRendering(), isSaf && ac.state === "suspended" ? 60 : 300, null);
+      } catch { return null; }
+    })();
+    const permP = (() => { try { if (_G.Notification && _nv.permissions?.query && _sTo) return withTimeout(_nv.permissions.query({ name: "notifications" }), 900, null); } catch {} return null; })();
+    const bM = /(?:Chrome|Chromium)\\/(\\d+)/i.exec(_ua), cIos = _uI || /CriOS|FxiOS|EdgiOS|OPiOS/i.test(_ua), cBlk = _B(bM && Number(bM[1]) >= 90 && !cIos);
+    try {
+      const cGk = /Firefox\\//i.test(_ua) && !/Seamonkey|FxiOS/i.test(_ua), cDS = /Safari\\//i.test(_ua) && !/Chrome|Chromium|CriOS|FxiOS|Edg|OPR|Android|HeadlessChrome|Firefox/i.test(_ua), hUD = _B(_fUD), hDm = _B(_hRC || _dCENS || _isF(_dc.createElementNS)), _fSE = _sEn(_fES), iV8 = hDm && _fEL === 33 && _fSE === 1, iNV = hDm && _fEL > 0 && (_fEL !== 33 || _fSE === 0);
+      let sB = false;
+      if ((_dCENS || _isF(_dc.createElementNS)) && (cBlk || cDS || cIos || _SPE)) {
+        try {
+          const pe = _dCENS ? _ra(_dCENS, _dc, ["http://www.w3.org/2000/svg", "path"]) : _dc.createElementNS("http://www.w3.org/2000/svg", "path");
+          const gtl = pe && _isF(pe.getTotalLength) ? (_svgGTL || pe.getTotalLength) : null;
+          if (!pe || !gtl) { if (cBlk || cDS || cIos) sB = true; }
+          else { if (_eSA) _ra(_eSA, pe, ["d", "M 0 0 C 40 30 120 50 200 60"]); else pe.setAttribute("d", "M 0 0 C 40 30 120 50 200 60"); const sl = Number(_ra(gtl, pe, [])); if (!_nIF(sl) || sl < 207 || sl > 215) sB = true; }
+        } catch { if (cBlk || cDS || cIos) sB = true; }
+      }
+      if ((cGk && (_hBC || hUD || (!_hGC && iV8))) || ((cIos || cDS) && (_hBC || _hGC || _hMI || _hOC || hUD || iV8)) || (cBlk && (_hGC || _hMI || _hOC || iNV || (_hRC && !_hBC && !hUD))) || sB) { d.engineIdentityContradiction = true; hit(4, 65536, "ENGINE_IDENTITY_CONTRADICTION"); }
+    } catch {}
+    const sc0 = _G.screen;
+    try {
+      if (_fUD) {
+        let uL = _B(_fUD.mm); const br = _fUD.b, uM2 = bM ? Number(bM[1]) : 0;
+        for (let i = 0; i < br.length && !uL; i++) {
+          const bn = br[i].b, bv = br[i].v;
+          if (/HeadlessChrome|Playwright|Puppeteer|PhantomJS|Lightpanda/i.test(bn) || (uM2 >= 115 && bn === " Not A;Brand" && bv === "99")) { uL = true; break; }
+          if (uM2 >= 70 && (bn === "Chromium" || bn === "Google Chrome")) { const bm = Number(bv); if (_nIF(bm) && bm >= 70 && _mA(uM2 - bm) >= 2) { uL = true; break; } }
+        }
+        const pL = _lo(_tr(_St(_fUD.p || ""))), pW = _sw(rPl, "Win"), pL2 = _sw(rPl, "Linux"), pM = rPl === "MacIntel";
+        if (!uL && pL && ((pL === "linux" && (_uW || _uM || _uI || _uA || pW || pM)) || (pL === "windows" && (_uX || _uM || _uA || _uI || pL2 || pM)) || (pL === "macos" && (_uW || _uX || _uA || pW || pL2)) || (pL === "android" && (_uW || _uM || _uI || pW || pM)) || (pL === "ios" && (_uW || _uX || _uA || pW || pL2)))) uL = true;
+        const sMb = (_uI && /iPhone/i.test(_ua)) || (_uSm && !/;\\s*wv\\b/i.test(_ua) && (!sc0 || (sc0.width > 0 && sc0.width < 550)));
+        if (!uL && ((_fUD.m === false && sMb) || (_fUD.m === true && (_uW || _uM) && !(_uI || /Mobile/i.test(_ua))))) uL = true;
+        if (uL) { d.uaDataLie = true; hit(4, 131072, "UA_DATA_LIE"); }
+      }
+    } catch {}
+    try {
+      let mL = false;
+      if (_wMM || _isF(_wn.matchMedia)) {
+        const vS = _wn.visualViewport && _isN(_wn.visualViewport.scale) ? _wn.visualViewport.scale : 1, iw = _wn.innerWidth, dpr = _wn.devicePixelRatio || 1;
+        if (!_uI && !_uA && _mt <= 1 && !(root && _isN(root.scrollWidth) && root.scrollWidth > iw + 4) && _isN(iw) && iw >= 100 && _mA(vS - 1) < 1e-2 && (_mmFn("(min-width:" + (_mC(iw) + 8) + "px)") || _mmFn("(max-width:" + _mMx(0, _mF(iw) - 8) + "px)"))) mL = true;
+        if (!mL && dpr > 0 && _nIF(dpr) && _mmFn("(min-resolution:0.1dppx)") && (_mmFn("(min-resolution:" + (dpr + 0.35).toFixed(2) + "dppx)") || (dpr > 0.5 && _mmFn("(max-resolution:" + _mMx(0.1, dpr - 0.35).toFixed(2) + "dppx)")))) mL = true;
+        if (!mL && !iGk && _uSm && (!sc0 || (sc0.width < 1200 && sc0.height < 1200)) && _mt === 0 && _mmFn("(pointer:fine)") && _mmFn("(hover:hover)") && !_mmFn("(any-pointer:coarse)")) mL = true;
+      }
+      if (mL) { d.mediaGeometryContradiction = true; hit(2, 262144, "MEDIA_GEOMETRY_CONTRADICTION"); }
+    } catch {}
+    const _tzO = (() => { try { return _gTO ? _ra(_gTO, new _Date(), []) : new _Date().getTimezoneOffset(); } catch { return NaN; } })(), _v15 = _tzO === 0, mTz = _mTz0 || _rTz();
+    const cNt = () => !d.webdriver && !d.freshIframeWebdriver && !d.automationGlobalArtifact && (!antiCdp || !d.runtimeInjectionLeak) && !d.engineIdentityContradiction && !d.uaDataLie && !d.webdriverGetterSpoofed && !d.nativeFunctionTampered && cPo();
     const isCGF = () => iGk && cNt() && (!d.cdpRuntimeEnable || allowDevTools);
     try {
       const dSl = () => {
-        const c = _dCE ? _ra(_dCE, document, ["canvas"]) : document.createElement("canvas");
-        c.width = c.height = 32;
-        const ctx = _cGC ? _ra(_cGC, c, ["2d"]) : c.getContext("2d");
-        if (!ctx) return null;
-        if ((_C2?.prototype && _gP(ctx) !== _C2.prototype) || _ra(_hO, ctx, ["getImageData"]) || _ra(_hO, ctx, ["fillRect"])) mkT();
+        const c = _cEl("canvas"); c.width = c.height = 32;
+        const ctx = _cGC ? _ra(_cGC, c, ["2d"]) : c.getContext("2d"); if (!ctx) return null;
+        if ((_c2 && _gP(ctx) !== _c2) || _ra(_hO, ctx, ["getImageData"]) || _ra(_hO, ctx, ["fillRect"])) mkT();
         ctx.fillStyle = "#808080";
         if (_cFR) _ra(_cFR, ctx, [0, 0, 32, 32]); else ctx.fillRect(0, 0, 32, 32);
-        const im = _cGI ? _ra(_cGI, ctx, [0, 0, 32, 32]) : ctx.getImageData(0, 0, 32, 32);
-        return im && im.data ? im.data : null;
+        return (_cGI ? _ra(_cGI, ctx, [0, 0, 32, 32]) : ctx.getImageData(0, 0, 32, 32))?.data || null;
       };
       const d1 = dSl(), d2 = dSl();
       if (d1 && d2) {
         const uq = _oc(null); let uC = 0, df = 0;
-        for (let i = 0; i < d1.length; i += 4) {
-          const rgb = (d1[i] << 16) | (d1[i + 1] << 8) | d1[i + 2];
-          if (!uq[rgb]) { uq[rgb] = 1; uC++; }
-          if (d1[i] !== d2[i] || d1[i + 1] !== d2[i + 1] || d1[i + 2] !== d2[i + 2]) df++;
-        }
+        for (let i = 0; i < d1.length; i += 4) { const rgb = (d1[i] << 16) | (d1[i + 1] << 8) | d1[i + 2]; if (!uq[rgb]) { uq[rgb] = 1; uC++; } if (d1[i] !== d2[i] || d1[i + 1] !== d2[i + 1] || d1[i + 2] !== d2[i + 2]) df++; }
         d.canvas2dUniqueColors = uC; d.canvas2dRepeatDiff = df;
       }
     } catch {}
-
-    let gl = null, glE = null;
+    let gl = null, glE = null, _glVnd = "", _glMT = 0;
     try {
-      const c = _dCE ? _ra(_dCE, document, ["canvas"]) : document.createElement("canvas");
-      c.width = c.height = 32;
+      const c = _cEl("canvas"); c.width = c.height = 32;
       const gl2 = _cGC ? _ra(_cGC, c, ["webgl2", { powerPreference: "default" }]) : c.getContext("webgl2", { powerPreference: "default" });
       gl = gl2 || (_cGC ? _ra(_cGC, c, ["webgl", { powerPreference: "default" }]) : c.getContext("webgl", { powerPreference: "default" }));
       if (gl) {
-        const eGP = gl2 ? _W2?.prototype : _W1?.prototype;
+        const eGP = gl2 ? _g2 : _g1;
         if ((eGP && _gP(gl) !== eGP) || _ra(_hO, gl, ["readPixels"]) || _ra(_hO, gl, ["getParameter"]) || _ra(_hO, gl, ["getExtension"]) || _ra(_hO, gl, ["getSupportedExtensions"])) mkT();
-        const glR = gl2 ? _gl2ReadPixels : _g1R, glP = gl2 ? _g2P : _g1P, glS = gl2 ? _gl2GetSuppExts : _g1S;
-        glE = gl2 ? _g2E : _g1E;
-        gl.disable(gl.DITHER);
-        const e128 = 128 / 255;
-        gl.clearColor(e128, e128, e128, 1.0); gl.clear(gl.COLOR_BUFFER_BIT);
-        const px = new _U8(32 * 32 * 4);
+        const glR = gl2 ? _gl2ReadPixels : _g1R, glP = gl2 ? _g2P : _g1P, glS = gl2 ? _gl2GetSuppExts : _g1S; glE = gl2 ? _g2E : _g1E;
+        gl.disable(gl.DITHER); const e128 = 128 / 255; gl.clearColor(e128, e128, e128, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        const px = new _U8(4096);
         if (glR) _ra(glR, gl, [0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, px]); else gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, px);
         const uq = _oc(null); let uC = 0;
         for (let i = 0; i < px.length; i += 4) { const rgb = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2]; if (!uq[rgb]) { uq[rgb] = 1; uC++; } }
         d.webglClearUniqueColors = uC;
         const dbg = glE ? _ra(glE, gl, ["WEBGL_debug_renderer_info"]) : gl.getExtension("WEBGL_debug_renderer_info");
-        const rnd = dbg ? String((glP ? _ra(glP, gl, [dbg.UNMASKED_RENDERER_WEBGL]) : gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) || "") : "";
-        d.webglRenderer = rnd;
+        const gp = (p) => (glP ? _ra(glP, gl, [p]) : gl.getParameter(p));
+        const rnd = dbg ? _St(gp(dbg.UNMASKED_RENDERER_WEBGL) || "") : ""; _glVnd = dbg ? _St(gp(dbg.UNMASKED_VENDOR_WEBGL) || "") : ""; d.webglRenderer = rnd;
         const ex = (glS ? _ra(glS, gl, []) : gl.getSupportedExtensions()) || [];
-        const mT = Number((glP ? _ra(glP, gl, [gl.MAX_TEXTURE_SIZE]) : gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0);
-        const pl = d.platform, cW = pl.startsWith("Win") || /Windows NT/i.test(_ua), cL = pl.startsWith("Linux") && !/Android/i.test(_ua), cM = (pl === "MacIntel" || /Macintosh/i.test(_ua)) && (navigator.maxTouchPoints || 0) <= 1;
-        const cDD = /NVIDIA|GeForce|RTX|GTX|Radeon|Direct3D11|D3D11/i.test(rnd);
-        if ((cDD && ex.length > 0 && ex.length <= (gl2 ? 12 : 19)) || (/GTX\\s*(6|7|9)\\d{2}/i.test(rnd) && mT >= 32768) || (!iGk && /(Direct3D11|D3D11)/i.test(rnd) && /(NVIDIA|RTX)/i.test(rnd) && !ex.includes("KHR_parallel_shader_compile") && ex.length < 30) || (cW && /Intel Iris OpenGL Engine|Apple GPU|Apple M\\d/i.test(rnd)) || ((cL || cM) && /Direct3D11|D3D11|Direct3D9/i.test(rnd))) {
-          d.webglHardwareLie = true; sc += 2; fl |= 32; rs.push("WEBGL_HARDWARE_COHERENCE_LIE");
-        }
+        let hKhr = false; for (let i = 0; i < ex.length; i++) if (ex[i] === "KHR_parallel_shader_compile") { hKhr = true; break; }
+        const mT = Number(gp(gl.MAX_TEXTURE_SIZE) || 0); _glMT = mT;
+        const pl = d.platform, cW = _sw(pl, "Win") || _uW, cL = _sw(pl, "Linux") && !_uA, cM = (pl === "MacIntel" || _uM) && _mt <= 1;
+        if ((/NVIDIA|GeForce|RTX|GTX|Radeon|Direct3D11|D3D11/i.test(rnd) && ex.length > 0 && ex.length <= (gl2 ? 12 : 19)) || (/GTX\\s*(6|7|9)\\d{2}/i.test(rnd) && mT >= 32768) || (!iGk && /(Direct3D11|D3D11)/i.test(rnd) && /(NVIDIA|RTX)/i.test(rnd) && !hKhr && ex.length < 30) || (cW && _reApG.test(rnd)) || ((cL || cM) && _reD3D.test(rnd))) { d.webglHardwareLie = true; hit(2, 32, "WEBGL_HARDWARE_COHERENCE_LIE"); }
       }
     } catch {}
-    finally { if (gl) try { const l = glE ? _ra(glE, gl, ["WEBGL_lose_context"]) : gl.getExtension("WEBGL_lose_context"); if (l) l.loseContext(); } catch {} }
-
+    finally { if (gl) try { (glE ? _ra(glE, gl, ["WEBGL_lose_context"]) : gl.getExtension("WEBGL_lose_context"))?.loseContext(); } catch {} }
+    try {
+      const dm = _nv.deviceMemory, hc = _nv.hardwareConcurrency, rnd = d.webglRenderer;
+      let hL = (_isN(dm) && (!_nIF(dm) || (dm !== 0.25 && dm !== 0.5 && dm !== 1 && dm !== 2 && dm !== 4 && dm !== 8 && dm !== 16 && dm !== 32 && dm !== 64))) || (_isN(hc) && (!_nII(hc) || hc < 1 || hc > 1024));
+      if (!hL && mTz && /^(?:utc|etc\\/utc|etc\\/gmt|gmt)$/i.test(mTz) && _nIF(_tzO) && _tzO !== 0) hL = true;
+      if (!hL && rnd) {
+        const gS = /SwiftShader|llvmpipe/i;
+        if (((_uI || _uA) && /NVIDIA\\s+(?:GeForce|RTX|GTX|Quadro|Tesla|TITAN)|Direct3D|D3D11|RTX\\s*\\d|GTX\\s*\\d|Radeon\\s+RX/i.test(rnd)) || (_uI && /Adreno|Mali-|Intel\\(R\\)|Mesa|llvmpipe|SwiftShader/i.test(rnd)) || (_uA && /Apple GPU|Apple M\\d/i.test(rnd)) || (/Apple/i.test(_glVnd) && (_reD3D.test(rnd) || gS.test(rnd) || /Adreno|Mali-/i.test(rnd))) || (/NVIDIA/i.test(_glVnd) && (gS.test(rnd) || /Apple GPU|Apple M\\d|Intel\\(R\\)|Mali-|Adreno/i.test(rnd))) || (/Qualcomm/i.test(_glVnd) && (/NVIDIA|GeForce|Apple M\\d/i.test(rnd) || gS.test(rnd))) || (/(?:RTX\\s*\\d{4}|Radeon\\s+RX\\s*[6789]\\d{3}|Apple\\s+M[1-9])/i.test(rnd) && _glMT > 0 && _glMT < 4096)) hL = true;
+      }
+      if (hL) { d.hardwareSpecLie = true; hit(2, 1048576, "HARDWARE_SPEC_LIE"); }
+    } catch {}
     let _rawAudBytes = null;
     try {
-      if (_Oa && _setTimeout) {
-        const ac = new _Oa(1, 512, 44100), buf = _oCB ? _ra(_oCB, ac, [1, 512, 44100]) : ac.createBuffer(1, 512, 44100), src = _oBS ? _ra(_oBS, ac, []) : ac.createBufferSource();
-        src.buffer = buf; src.connect(ac.destination); src.start(0);
-        const rBx = await withTimeout(_oSR ? _ra(_oSR, ac, []) : ac.startRendering(), isSaf && ac.state === "suspended" ? 60 : 300, null), rnd = rBx ? rBx.v : null;
-        if (rnd) {
-          if ((_ABf?.prototype && _gP(rnd) !== _ABf.prototype) || _ra(_hO, rnd, ["getChannelData"])) mkT();
-          const ch = _aCD ? _ra(_aCD, rnd, [0]) : rnd.getChannelData(0);
-          let nz = 0;
-          const ab = new _U8(ch.length * 4), dv = new _DV(ab.buffer);
-          for (let i = 0; i < ch.length; i++) {
-            const v = ch[i];
-            if (_mA(v) > 1e-12) nz++;
-            dv.setFloat32(i * 4, v === 0 ? 0 : v, true);
-          }
-          _rawAudBytes = ab;
-          d.silentAudioNonZeroSamples = nz;
-          if (nz > 0) { sc += 2; fl |= 4; rs.push("SILENT_AUDIO_SYNTHETIC_NOISE"); }
-        }
+      const rnd = (audP ? await audP : null)?.v;
+      if (rnd) {
+        if ((_P(_ABf) && _gP(rnd) !== _P(_ABf)) || _ra(_hO, rnd, ["getChannelData"])) mkT();
+        const ch = _aCD ? _ra(_aCD, rnd, [0]) : rnd.getChannelData(0);
+        let nz = 0; const ab = new _U8(ch.length * 4), dv = new _DV(ab.buffer);
+        for (let i = 0; i < ch.length; i++) { const v = ch[i]; if (_mA(v) > 1e-12) nz++; dv.setFloat32(i * 4, v === 0 ? 0 : v, true); }
+        _rawAudBytes = ab; d.silentAudioNonZeroSamples = nz;
+        if (nz > 0) hit(2, 4, "SILENT_AUDIO_SYNTHETIC_NOISE");
       }
     } catch {}
-
-    const root = document.documentElement || document.body;
     try {
-      const dpr = window.devicePixelRatio || 1, vvS = window.visualViewport && _isN(window.visualViewport.scale) ? window.visualViewport.scale : 1;
-      const rSt = root && _isF(window.getComputedStyle) ? window.getComputedStyle(root) : null;
-      const rZm = Boolean(_mA(vvS - 1) > 1e-3 || (rSt && rSt.transform && rSt.transform !== "none") || (rSt && rSt.zoom && _mA(parseFloat(rSt.zoom) - 1) > 1e-3));
-      if (_mA(dpr - _mR(dpr)) < 1e-6 && root && !rZm) {
-        const mkB = (tp) => { const el = document.createElement("div"), s = el.style; s.all = "initial"; s.position = "fixed"; s.left = "10px"; s.top = tp + "px"; s.width = "100px"; s.height = "50px"; s.margin = s.padding = s.border = "0"; s.visibility = "hidden"; return el; };
+      if (!_isZm(root)) {
+        const mkB = (tp) => { const el = _cEl("div"), s = el.style; s.all = "initial"; s.position = "fixed"; s.left = "10px"; s.top = tp + "px"; s.width = "100px"; s.height = "50px"; s.margin = s.padding = s.border = "0"; s.visibility = "hidden"; return el; };
         const dv = mkB(20), uSD = isSaf || iGk, dv2 = uSD ? mkB(80) : null;
-        root.appendChild(dv); if (dv2) root.appendChild(dv2);
         try {
+          root.appendChild(dv); if (dv2) root.appendChild(dv2);
           const r = dv.getBoundingClientRect();
-          if (uSD && dv2) {
-            const r2 = dv2.getBoundingClientRect(), sd = _mMx(_mA(r.width - r2.width), _mA(r.left - r2.left));
-            d.domRectDelta = Number(sd.toFixed(6));
-            if (sd > 1e-3 && sd < 1.5) { d.domRectSubpixelDrift = true; sc += 2; fl |= 8; rs.push("DOMRECT_SUBPIXEL_POISONING"); }
-          } else if (_mA(r.width - 100) < 2 && _mA(r.height - 50) < 2 && _mA(r.left - 10) < 2 && _mA(r.top - 20) < 2) {
-            const dl = _mMx(_mA(r.left - 10), _mA(r.top - 20), _mA(r.width - 100), _mA(r.height - 50));
-            d.domRectDelta = Number(dl.toFixed(6));
-            if (dl > 1e-3 && dl < 1.5) { d.domRectSubpixelDrift = true; sc += 2; fl |= 8; rs.push("DOMRECT_SUBPIXEL_POISONING"); }
-          }
-        } finally { dv.remove(); if (dv2) dv2.remove(); }
+          if (uSD && dv2) { const r2 = dv2.getBoundingClientRect(), sd = _mMx(_mA(r.width - r2.width), _mA(r.left - r2.left)); d.domRectDelta = Number(sd.toFixed(6)); if (sd > 1e-3 && sd < 1.5) { d.domRectSubpixelDrift = true; hit(2, 8, "DOMRECT_SUBPIXEL_POISONING"); } }
+          else if (_mA(r.width - 100) < 2 && _mA(r.height - 50) < 2 && _mA(r.left - 10) < 2 && _mA(r.top - 20) < 2) { const dl = _mMx(_mA(r.left - 10), _mA(r.top - 20), _mA(r.width - 100), _mA(r.height - 50)); d.domRectDelta = Number(dl.toFixed(6)); if (dl > 1e-3 && dl < 1.5) { d.domRectSubpixelDrift = true; hit(2, 8, "DOMRECT_SUBPIXEL_POISONING"); } }
+        } finally { try { dv.remove(); } catch {} if (dv2) try { dv2.remove(); } catch {} }
       }
     } catch {}
-
     const cNAP = cNt(), cGFAP = isCGF();
-    const likelyFirefoxRfp = Boolean(iGk && cNAP && (screen.width === window.innerWidth || navigator.hardwareConcurrency === 2 || (_v15 && (navigator.hardwareConcurrency === 4 || !d.webglRenderer))));
+    const likelyFirefoxRfp = _B(iGk && cNAP && (screen.width === _wn.innerWidth || _nv.hardwareConcurrency === 2 || (_v15 && (_nv.hardwareConcurrency === 4 || !d.webglRenderer))));
     try {
-      const pl = String(navigator.platform || ""), up = String(navigator.userAgentData?.platform || "");
-      const cW = pl.startsWith("Win") || up === "Windows", cM = (pl === "MacIntel" || up === "macOS") && (navigator.maxTouchPoints || 0) <= 1;
+      const up = _St(_fUD?.p || ""), cW = _sw(rPl, "Win") || up === "Windows", cM = (rPl === "MacIntel" || up === "macOS") && _mt <= 1;
       if (root && (cW || cM) && !(likelyFirefoxRfp || (cGFAP && d.canvas2dRepeatDiff > 0))) {
-        const sp = document.createElement("span"), s = sp.style;
+        const sp = _cEl("span"), s = sp.style;
         sp.textContent = "mmmmmmmmmmlliWWWW1234567890"; s.all = "initial"; s.position = "fixed"; s.left = "-9999px"; s.top = "0"; s.fontSize = "72px"; s.whiteSpace = "nowrap"; s.visibility = "hidden";
-        root.appendChild(sp);
         try {
-          const mw = (f) => { s.fontFamily = f; return _oWG ? _ra(_oWG, sp, []) : sp.offsetWidth; };
-          const base = mw("monospace"), sw = mw("sans-serif");
+          root.appendChild(sp);
+          const mw = (f) => { s.fontFamily = f; return _oWG ? _ra(_oWG, sp, []) : sp.offsetWidth; }, base = mw("monospace"), sw = mw("sans-serif");
           if (base > 0 && sw > 0 && sw !== base && !(mw('"Arial",monospace') === base && mw('"Times New Roman",monospace') === base)) {
             const cs = cW ? ['"Segoe UI",monospace', '"Tahoma",monospace', '"Consolas",monospace', '"Calibri",monospace'] : ['"Helvetica Neue",monospace', '"Geneva",monospace', '"Menlo",monospace'];
-            let mt = 0; for (const f of cs) if (mw(f) !== base) mt++;
-            if (mt === 0) { d.osFontLie = true; sc += 2; fl |= 16; rs.push("OS_CORE_FONT_LIE"); }
+            let mt2 = 0; for (const f of cs) if (mw(f) !== base) { mt2 = 1; break; }
+            if (mt2 === 0) { d.osFontLie = true; hit(2, 16, "OS_CORE_FONT_LIE"); }
           }
-        } finally { sp.remove(); }
+        } finally { try { sp.remove(); } catch {} }
       }
     } catch {}
     try {
-      if (typeof Notification !== "undefined" && navigator.permissions?.query && _setTimeout) {
-        const st = (await withTimeout(navigator.permissions.query({ name: "notifications" }), 900, null))?.v;
-        if (st && st.state === "granted" && (Notification.permission === "default" || Notification.permission === "denied")) { d.engineCoherenceLie = true; sc += 2; fl |= 8192; rs.push("ENGINE_COHERENCE_LIE"); }
-      }
+      const st = permP ? (await permP)?.v : null;
+      if (st && st.state === "granted" && (Notification.permission === "default" || Notification.permission === "denied")) { d.engineCoherenceLie = true; hit(2, 8192, "ENGINE_COHERENCE_LIE"); }
     } catch {}
     let wWr = "";
     try {
       const w = (cPo() ? await wP : null)?.v;
       if (w) {
         d.workerOk = true; wWr = _isS(w.wr) ? w.wr : ""; d.offscreenCanvasUniqueColors = w.oc || 1;
-        const nB=!(isBrave&&cNt()),d3=/Direct3D11|D3D11|Direct3D9/i,ap=/Apple GPU|Apple M\\d|Intel Iris OpenGL Engine/i;
-        const _uO=(s)=>/iPhone|iPad|iPod/i.test(s)?1:/Android/i.test(s)?2:/Windows NT/i.test(s)?3:/Mac/i.test(s)?4:/Linux/i.test(s)?5:/CrOS/i.test(s)?6:0;
-        const _uK=(h,u)=>{if(h===u)return 1;if(/HeadlessChrome|Playwright|Puppeteer|Electron\\//i.test(u))return 0;const a=_uO(h),b=_uO(u);if(!a||a!==b||/Firefox\\//.test(h)!==/Firefox\\//.test(u)||/WebKit\\//.test(h)!==/WebKit\\//.test(u))return 0;const x=/\\bChrome\\/(\\d+)/.exec(h),y=/\\bChrome\\/(\\d+)/.exec(u);if(Boolean(x)!==Boolean(y))return 0;if(x)return x[1]===y[1];return a===1||a===2||(a===4&&(navigator.maxTouchPoints||0)>1);};
-        if((w.pl&&rPl&&w.pl!==rPl)||(nB&&w.hw&&navigator.hardwareConcurrency&&w.hw!==navigator.hardwareConcurrency)||(w.ua&&_ua&&!_uK(_ua,w.ua))||(nB&&wWr&&d.webglRenderer&&((d3.test(d.webglRenderer)!==d3.test(wWr))||(ap.test(d.webglRenderer)!==ap.test(wWr))))||(antiCdp&&w.wd&&!d.webdriver)||(w.sd===0)){
-          d.workerRealmContradiction=true;sc+=4;fl|=2048;rs.push("WORKER_REALM_CONTRADICTION");
-        }
-        if(antiCdp&&w.cdp===1&&!d.cdpRuntimeEnable&&cdpW>0){d.cdpRuntimeEnable=true;sc+=cdpW;fl|=128;rs.push("CDP_RUNTIME_ENABLE");}
+        const nB = !(isBrave && cNt());
+        const _uO = (s) => /iPhone|iPad|iPod/i.test(s) ? 1 : /Android/i.test(s) ? 2 : /Windows NT/i.test(s) ? 3 : /Mac/i.test(s) ? 4 : /Linux/i.test(s) ? 5 : /CrOS/i.test(s) ? 6 : 0;
+        const _uK = (h, u) => {
+          if (h === u) return 1;
+          if (/HeadlessChrome|Playwright|Puppeteer|Electron\\/|Lightpanda|PhantomJS/i.test(u)) return 0;
+          const a = _uO(h), b = _uO(u), t = navigator.maxTouchPoints || 0;
+          if (t > 0 && a === 5 && b === 2 && !/Firefox\\//.test(h) && !/Firefox\\//.test(u)) return 1;
+          if (t > 0 && a === 4 && b === 1 && /WebKit\\//.test(h) && /WebKit\\//.test(u)) return 1;
+          if (!a || a !== b || /Firefox\\//.test(h) !== /Firefox\\//.test(u) || /WebKit\\//.test(h) !== /WebKit\\//.test(u)) return 0;
+          const x = /\\bChrome\\/(\\d+)/.exec(h), y = /\\bChrome\\/(\\d+)/.exec(u);
+          if (Boolean(x) !== Boolean(y)) return 0;
+          if (x) return x[1] === y[1];
+          return a === 1 || a === 2 || (a === 4 && t > 1);
+        };
+        const mUp = _St(_fUD?.p || ""), wUpL = _lo(_St(w.up || "")), mUpL = _lo(mUp), mLg = _St(_nv.language || ""), mTz1 = _rTz(), mEs = _sEn(_fES);
+        const lgSt = !_mLg0 || mLg === _mLg0, tzSt = !_mTz0 || !mTz1 || mTz1 === _mTz0;
+        const plOk = !w.pl || !rPl || w.pl === rPl || (_mt > 0 && ((_sw(rPl, "Linux") && _sw(w.pl, "Linux")) || (rPl === "MacIntel" && (w.pl === "iPad" || w.pl === "iPhone"))));
+        const upOk = !wUpL || !mUpL || wUpL === mUpL || (_mt > 0 && mUpL === "linux" && wUpL === "android");
+        if (!plOk || (nB && w.hw && _nv.hardwareConcurrency && w.hw !== _nv.hardwareConcurrency) || (w.ua && _ua && !_uK(_ua, w.ua)) || (nB && wWr && d.webglRenderer && ((_reD3D.test(d.webglRenderer) !== _reD3D.test(wWr)) || (_reApG.test(d.webglRenderer) !== _reApG.test(wWr)))) || (antiCdp && w.wd && !d.webdriver) || (w.sd === 0) || (nB && lgSt && w.lg && mLg && _pLg(w.lg) !== _pLg(mLg)) || (nB && w.dm > 0 && _isN(_nv.deviceMemory) && _nv.deviceMemory > 0 && w.dm !== _nv.deviceMemory) || (tzSt && w.tz && mTz && w.tz !== mTz) || !upOk || (w.es >= 0 && mEs >= 0 && w.es !== mEs)) { d.workerRealmContradiction = true; hit(4, 2048, "WORKER_REALM_CONTRADICTION"); }
+        if (antiCdp && w.cdp === 1 && !d.cdpRuntimeEnable && cdpW > 0) { d.cdpRuntimeEnable = wCdp = true; hit(cdpW, 128, "CDP_RUNTIME_ENABLE"); }
       }
     } catch {}
-    let swGl=false;
-    try{swGl=/SwiftShader|Subzero|llvmpipe|Mesa OffScreen|Software Rasterizer|Microsoft Basic Render Driver/i.test(d.webglRenderer||wWr);if(antiCdp&&swGl&&(_BSW||mode==="paranoid"||d.webdriver||d.automationGlobalArtifact||(/Chrome\\//.test(_ua)&&typeof window.chrome==="undefined"))){d.softwareWebglHeadless=true;sc+=3;fl|=32768;rs.push("HEADLESS_SOFTWARE_WEBGL");}}catch{}
-    const cNB=cNt(),cleanGeckoFpp=iGk&&cNB,_gPb=(isBrave&&cNB)||cleanGeckoFpp||(isSaf&&cNB);
-    const _v9=cNB&&d.canvas2dRepeatDiff===0&&(isBrave||((iGk||isSaf)&&!d.workerRealmContradiction));
-    const _rF=iGk&&cNB&&!d.workerRealmContradiction&&!d.webglHardwareLie&&!d.domRectSubpixelDrift&&!d.engineCoherenceLie&&d.silentAudioNonZeroSamples===0;
-    d.cdpRuntimeEnable=false;d.probeMs=_mMx(0,_mMn(60_000,_mR(_pN()-t0)));
-    if((!cPo()||d.nativeFunctionTampered)&&(fl&1024)===0){mkT();sc+=4;fl|=1024;rs.push("NATIVE_FUNCTION_TAMPERED");}
-    const out=_oc(null);
-    out.score=sc;out.flags=fl;out.platform=d.platform;out.reasons=rs;out.details=d;out.swGl=swGl;out._gPb=_gPb;out.detPrivFarb=_v9;out._rF=_rF;out._aud=_rawAudBytes;out._isSaf=isSaf;out._iGk=iGk;
+    let swGl = false;
+    try { swGl = _reSwG.test(d.webglRenderer || wWr); if (antiCdp && swGl && (_BSW || mode === "paranoid" || d.webdriver || d.automationGlobalArtifact || d.runtimeInjectionLeak || (/Chrome\\//.test(_ua) && typeof _wn.chrome === "undefined"))) { d.softwareWebglHeadless = true; hit(3, 32768, "HEADLESS_SOFTWARE_WEBGL"); } } catch {}
+    const cNB = cNt(), cleanGeckoFpp = iGk && cNB, _insChr = _G.isSecureContext === false && cBlk && !iGk && !isSaf && !d.workerRealmContradiction;
+    const _gPb = (isBrave && cNB) || cleanGeckoFpp || (isSaf && cNB) || (_insChr && cNB && d.canvas2dRepeatDiff === 0);
+    const _v9 = cNB && d.canvas2dRepeatDiff === 0 && (isBrave || ((iGk || isSaf) && !d.workerRealmContradiction) || _insChr);
+    const _rF = iGk && cNB && !d.workerRealmContradiction && !d.webglHardwareLie && !d.domRectSubpixelDrift && !d.engineCoherenceLie && !d.hardwareSpecLie && d.silentAudioNonZeroSamples === 0;
+    d.cdpRuntimeEnable = false; d.probeMs = _mMx(0, _mMn(60_000, _mR(_pN() - t0)));
+    if ((!cPo() || d.nativeFunctionTampered) && (fl & 1024) === 0) { mkT(); hit(4, 1024, "NATIVE_FUNCTION_TAMPERED"); }
+    const out = _oc(null);
+    out.score = sc; out.flags = fl; out.platform = d.platform; out.reasons = rs; out.details = d; out.swGl = swGl; out._gPb = _gPb; out.detPrivFarb = _v9; out._rF = _rF; out._aud = _rawAudBytes; out._isSaf = isSaf; out._iGk = iGk; out._wCdp = wCdp;
     return out;
   }
 
@@ -1304,25 +1522,25 @@ ${openBaseRealmCode}
 
   function vpGeomState() {
     try {
-      const isDS = Boolean(document.fullscreenElement || document.webkitFullscreenElement || (_isF(window.matchMedia) && (window.matchMedia("(display-mode: fullscreen)").matches || window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: minimal-ui)").matches)));
-      const _vk = !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) && (navigator.maxTouchPoints || 0) <= 1 && screen.width >= 600 && screen.height >= 400;
-      const dpr = window.devicePixelRatio || 1;
-      if (_vk && !isDS && Math.abs(dpr - Math.round(dpr)) < 1e-6) {
-        if (!/Firefox\\//.test(navigator.userAgent) && (window.outerWidth > screen.width + 16 || window.outerHeight > screen.height + 16 || (screen.width === window.innerWidth && screen.height === window.innerHeight && window.outerHeight > window.innerHeight))) return 2;
-        const _vf = screen.availWidth && window.outerWidth >= screen.availWidth - 4 && screen.availHeight && window.outerHeight >= screen.availHeight - 4;
-        const _vl = window.screenX === 0 && window.screenY === 0 && ((window.innerWidth === 1280 && window.innerHeight === 720) || (window.innerWidth === 800 && window.innerHeight === 600));
-        if (_BSW && window.outerWidth > 0 && window.outerWidth === window.innerWidth && window.outerHeight === window.innerHeight && screen.availWidth === screen.width && screen.availHeight === screen.height) return 2;
-        if (!_vf && window.outerWidth > 0 && window.outerWidth === window.innerWidth && window.outerHeight === window.innerHeight && (window.outerWidth < screen.width - 80 || window.outerHeight < screen.height - 120)) return _vl ? 2 : 1;
+      const sr = screen, iw = _wn.innerWidth, ih = _wn.innerHeight, ow = _wn.outerWidth, oh = _wn.outerHeight, dpr = _wn.devicePixelRatio || 1;
+      const isDS = _B(_dc.fullscreenElement || _dc.webkitFullscreenElement || ((_wMM || _isF(_wn.matchMedia)) && (_mmFn("(display-mode: fullscreen)") || _mmFn("(display-mode: standalone)") || _mmFn("(display-mode: minimal-ui)"))));
+      const _vk = !/Android|iPhone|iPad|iPod|Mobile/i.test(_nv.userAgent) && (_nv.maxTouchPoints || 0) <= 1 && sr.width >= 600 && sr.height >= 400;
+      if (_vk && !isDS && _mA(dpr - _mR(dpr)) < 1e-6) {
+        if (!/Firefox\\//.test(_nv.userAgent) && (ow > sr.width + 16 || oh > sr.height + 16 || (sr.width === iw && sr.height === ih && oh > ih))) return 2;
+        const _vf = sr.availWidth && ow >= sr.availWidth - 4 && sr.availHeight && oh >= sr.availHeight - 4;
+        const _vl = _wn.screenX === 0 && _wn.screenY === 0 && ((iw === 1280 && ih === 720) || (iw === 800 && ih === 600));
+        if (_BSW && ow > 0 && ow === iw && oh === ih && sr.availWidth === sr.width && sr.availHeight === sr.height) return 2;
+        if (!_vf && ow > 0 && ow === iw && oh === ih && (ow < sr.width - 80 || oh < sr.height - 120)) return _vl ? 2 : 1;
       }
     } catch {}
     return 0;
   }
 
-  function mergeLiveDynamicSignals(probe, { antiCdp = _DC, mode = DM, allowDevTools = D_D, forceCdp = false } = {}) {
-    if (normM(mode, DM) === "off") return probe;
-    const oP = !cPo(), vS = vpGeomState();
-    let sc = probe.score, fl = probe.flags;
-    const rs = [...probe.reasons], details = { ...probe.details };
+  function mergeLiveDynamicSignals(pr, { antiCdp = _DC, mode = DM, allowDevTools = D_D, forceCdp = false } = {}) {
+    if (normM(mode, DM) === "off") return pr;
+    const oP = !cPo(), vS = vpGeomState(), rs = [...pr.reasons], details = { ...pr.details };
+    let sc = pr.score, fl = pr.flags;
+    if (antiCdp && pr._wCdp) details.cdpRuntimeEnable = true;
     const add = (pts, bit, r) => { sc += pts; fl |= bit; rs.push(r); };
     if (!antiCdp) {
       if ((_bridgeTampered || oP) && (fl & 1024) === 0) { details.nativeFunctionTampered = true; add(4, 1024, "NATIVE_FUNCTION_TAMPERED"); }
@@ -1332,84 +1550,62 @@ ${openBaseRealmCode}
       if ((_bridgeTampered || oP || lv.consoleTampered) && (fl & 1024) === 0) { details.nativeFunctionTampered = true; add(4, 1024, "NATIVE_FUNCTION_TAMPERED"); }
       if (lv.webdriver && (fl & 64) === 0) { details.webdriver = true; add(4, 64, "WEBDRIVER_FLAG"); }
       if (lv.automationGlobals && (fl & 256) === 0) { details.automationGlobalArtifact = true; add(4, 256, "AUTOMATION_GLOBAL_ARTIFACT"); }
+      if (lv.runtimeInjection && (fl & 524288) === 0) { details.runtimeInjectionLeak = true; add(4, 524288, "RUNTIME_INJECTION_LEAK"); }
       if (lv.runtimeEnable && (fl & 128) === 0 && cW > 0) { details.cdpRuntimeEnable = true; add(cW, 128, "CDP_RUNTIME_ENABLE"); }
-      if ((fl & 4096) === 0 && (vS === 2 || (vS === 1 && ((!allowDevTools && lv.runtimeEnable) || details.webdriver || details.automationGlobalArtifact)))) { details.viewportGeometryImpossibility = true; add(2, 4096, "VIEWPORT_GEOMETRY_IMPOSSIBILITY"); }
-      if (probe.swGl && (fl & 32768) === 0 && ((!allowDevTools && lv.runtimeEnable) || details.webdriver || details.automationGlobalArtifact || details.viewportGeometryImpossibility)) { details.softwareWebglHeadless = true; add(3, 32768, "HEADLESS_SOFTWARE_WEBGL"); }
+      if ((fl & 4096) === 0 && (vS === 2 || (vS === 1 && ((!allowDevTools && lv.runtimeEnable) || details.webdriver || details.automationGlobalArtifact || details.runtimeInjectionLeak)))) { details.viewportGeometryImpossibility = true; add(2, 4096, "VIEWPORT_GEOMETRY_IMPOSSIBILITY"); }
+      if (pr.swGl && (fl & 32768) === 0 && ((!allowDevTools && lv.runtimeEnable) || details.webdriver || details.automationGlobalArtifact || details.runtimeInjectionLeak || details.viewportGeometryImpossibility)) { details.softwareWebglHeadless = true; add(3, 32768, "HEADLESS_SOFTWARE_WEBGL"); }
     }
-    const lC = !details.webdriver && !details.freshIframeWebdriver && !details.automationGlobalArtifact && !details.webdriverGetterSpoofed && !details.nativeFunctionTampered && !oP && !_bridgeTampered && (!details.cdpRuntimeEnable || allowDevTools);
-    if (details.webglClearUniqueColors > 1 && !(Boolean(probe._gPb) && lC) && (fl & 2) === 0) add(2, 2, "WEBGL_CLEAR_SYNTHETIC_NOISE");
-    const cleanRfpPlaceholder = Boolean(probe._rF) && lC && vS === 0 && !details.softwareWebglHeadless, deterministicPrivacyFarble = Boolean(probe.detPrivFarb) && lC;
+    const lC = !details.webdriver && !details.freshIframeWebdriver && !details.automationGlobalArtifact && (!antiCdp || !details.runtimeInjectionLeak) && !details.engineIdentityContradiction && !details.uaDataLie && !details.webdriverGetterSpoofed && !details.nativeFunctionTampered && !oP && !_bridgeTampered && (!details.cdpRuntimeEnable || allowDevTools);
+    if (details.webglClearUniqueColors > 1 && !(_B(pr._gPb) && lC) && (fl & 2) === 0) add(2, 2, "WEBGL_CLEAR_SYNTHETIC_NOISE");
+    const cleanRfpPlaceholder = _B(pr._rF) && lC && vS === 0 && !details.softwareWebglHeadless, deterministicPrivacyFarble = _B(pr.detPrivFarb) && lC;
     if (!deterministicPrivacyFarble && !cleanRfpPlaceholder && (details.canvas2dUniqueColors > 1 || details.offscreenCanvasUniqueColors > 1 || details.canvas2dRepeatDiff > 0) && (fl & 1) === 0) {
       const nd = details.canvas2dRepeatDiff > 0; add(nd ? 4 : 2, 1, nd ? "CANVAS2D_NON_DETERMINISTIC" : "CANVAS2D_SYNTHETIC_NOISE");
     }
-    const out = _oc(null); out.score = sc; out.flags = fl; out.platform = probe.platform; out.reasons = rs; out.details = details;
+    const out = _oc(null); out.score = sc; out.flags = fl; out.platform = pr.platform; out.reasons = rs; out.details = details;
     return out;
   }
 
-  async function verify({ mode = DM, ticket = "", nonce = "", challenge = "", difficulty = 0, method = "", path = "", antiCdp = _DC, allowDevTools = undefined, includeInteraction = false, interactionSnap = undefined, callTs = null } = {}) {
-    const _vm = normM(mode, DM), _eM = POLICY_LOCKED && MODE_RANK[_vm] < MODE_RANK[DM] ? DM : _vm;
-    const eAc = POLICY_LOCKED && _DC ? true : Boolean(antiCdp);
-    const _defAllow = _eM === DM ? D_D : (_eM === "balanced" || _eM === "monitor" || _eM === "off");
-    const _reqAllow = allowDevTools === undefined ? _defAllow : Boolean(allowDevTools);
-    const _eA = POLICY_LOCKED && !D_D ? false : _reqAllow;
-    const threshold = tF(_eM);
+  async function verify({ mode = DM, ticket = "", nonce = "", challenge = "", difficulty = 0, method = "", path = "", antiCdp = _DC, allowDevTools = _U, includeInteraction = false, interactionSnap = _U, callTs = null } = {}) {
+    const _vm = normM(mode, DM), _eM = POLICY_LOCKED && MODE_RANK[_vm] < MODE_RANK[DM] ? DM : _vm, eAc = POLICY_LOCKED && _DC ? true : _B(antiCdp);
+    const _dA = _eM === DM ? D_D : (_eM === "balanced" || _eM === "monitor" || _eM === "off"), _rA = allowDevTools === _U ? _dA : _B(allowDevTools), _eA = POLICY_LOCKED && !D_D ? false : _rA, th = tF(_eM);
     if (_eM === "off") return { ok: true, blocked: false, mode: "off", threshold: Infinity, score: 0, flags: 0, reasons: [], details: {}, interaction: null, attest: null };
-    const eTs = _isN(callTs) && Number.isFinite(callTs) ? callTs : _pN();
-    const fCk = interactionSnap !== undefined ? interactionSnap : (includeInteraction ? gFLC() : null);
-    const _vn = await getProbePromise(eAc, _eM, _eA);
-    const probe = mergeLiveDynamicSignals(_vn, { antiCdp: eAc, mode: _eM, allowDevTools: _eA });
-    let tSc = probe.score, tFl = probe.flags;
-    const aRs = [...probe.reasons]; let iVd = null;
-    if (fCk) {
-      iVd = evInt(fCk, _eM, eTs);
-      if (iVd.score > 0) { tSc += iVd.score; tFl |= 16384; aRs.push(...iVd.reasons); }
-    }
-    const blocked = _eM !== "monitor" && tSc >= threshold;
-    const sTk = stripPipes(ticket), sNc = stripPipes(nonce), sCh = stripPipes(challenge);
-    const sMt = stripPipes(_ra(_sUp, _ra(_sTr, _St(method || ""), []), []));
-    const sPt = path ? normalizeClientPath(_St(path)) : "";
-    const attest = _oc(null); attest.v = 2; attest.s = tSc; attest.f = tFl; attest.p = probe.platform;
-    if (sCh) {
-      const powNonce = solveTicketPow(sTk, sCh, difficulty || 0);
-      attest.w = powNonce; attest.m = sMt; attest.u = sPt;
-      attest.d = await sha256Hex("VB_ATTEST_V2|" + sTk + "|" + sNc + "|" + tSc + "|" + tFl + "|" + probe.platform + "|" + sCh + "|" + powNonce + "|" + sMt + "|" + sPt);
-    } else attest.d = await sha256Hex("VB_ATTEST_V2|" + sTk + "|" + sNc + "|" + tSc + "|" + tFl + "|" + probe.platform);
-    const vOut = _oc(null);
-    vOut.ok = !blocked; vOut.blocked = blocked; vOut.mode = _eM; vOut.threshold = threshold; vOut.score = tSc; vOut.flags = tFl; vOut.reasons = aRs; vOut.details = { ...probe.details }; vOut.interaction = iVd; vOut.attest = attest;
-    return vOut;
+    const eTs = _isN(callTs) && _nIF(callTs) ? callTs : _pN(), fCk = interactionSnap !== _U ? interactionSnap : (includeInteraction ? gFLC() : null);
+    const pr = mergeLiveDynamicSignals(await getProbePromise(eAc, _eM, _eA), { antiCdp: eAc, mode: _eM, allowDevTools: _eA });
+    let tSc = pr.score, tFl = pr.flags, iVd = null;
+    const aRs = [...pr.reasons];
+    if (fCk) { iVd = evInt(fCk, _eM, eTs); if (iVd.score > 0) { tSc += iVd.score; tFl |= 16384; aRs.push(...iVd.reasons); } }
+    const blk = _eM !== "monitor" && tSc >= th, sTk = stripPipes(ticket), sNc = stripPipes(nonce), sCh = stripPipes(challenge), sMt = stripPipes(_ra(_sUp, _tr(method), [])), sPt = path ? normalizeClientPath(_St(path)) : "";
+    const att = _oc(null); att.v = 2; att.s = tSc; att.f = tFl; att.p = pr.platform;
+    if (sCh) { const pw = solveTicketPow(sTk, sCh, difficulty || 0); att.w = pw; att.m = sMt; att.u = sPt; att.d = await sha256Hex("VB_ATTEST_V2|" + sTk + "|" + sNc + "|" + tSc + "|" + tFl + "|" + pr.platform + "|" + sCh + "|" + pw + "|" + sMt + "|" + sPt); }
+    else att.d = await sha256Hex("VB_ATTEST_V2|" + sTk + "|" + sNc + "|" + tSc + "|" + tFl + "|" + pr.platform);
+    const o = _oc(null); o.ok = !blk; o.blocked = blk; o.mode = _eM; o.threshold = th; o.score = tSc; o.flags = tFl; o.reasons = aRs; o.details = { ...pr.details }; o.interaction = iVd; o.attest = att;
+    return o;
   }
 
   // Drop-in <veil-break mode="strict">...</veil-break> Closed Shadow DOM Web Component (React 18 reconnect-safe)
-  ` + (stealthMode ? "" : `if (typeof customElements !== "undefined" && !customElements.get("veil-break")) {
+  ` + (stealthMode ? "" : `if (_G.customElements && !customElements.get("veil-break")) {
     class VeilBreakElement extends HTMLElement {
       async connectedCallback() {
         if (this._vbDone) return;
-        const gen = (this._vbGen = (this._vbGen || 0) + 1);
-        const rm = this.getAttribute("mode"), reqM = rm ? normM(rm, DM) : DM;
-        const mode = POLICY_LOCKED && MODE_RANK[reqM] < MODE_RANK[DM] ? DM : reqM;
-        const ca = this.getAttribute("anti-cdp"), reqC = ca === null ? _DC : !/^(false|0)$/i.test(ca.trim());
-        const _v16 = POLICY_LOCKED && _DC ? true : reqC;
-        const _v17 = this.getAttribute("deny-message") || "Access denied: automated or stealth browser integrity failure (VEILBREAK_DENIED).";
-        const root = this._vbRoot || (this._vbRoot = this.attachShadow({ mode: "closed" }));
-        const mk = (t, id, css, txt) => { const e = document.createElement(t); if (id) e.id = id; if (css) e.style.cssText = css; if (txt) e.textContent = txt; return e; };
-        const stEl = mk("style", "", "", ":host{display:block;}");
-        root.replaceChildren(stEl, mk("div", "vb-state", "padding:12px;font-family:system-ui,sans-serif;color:#94a3b8;", "Verifying browser integrity..."));
-        let res;
-        try { res = await verify({ mode, antiCdp: _v16 }); }
-        catch { res = { ok: false, blocked: true, score: 6, threshold: tF(mode), mode: normM(mode, DM), reasons: ["VERIFY_ERROR"] }; }
-        if (!this.isConnected || this._vbGen !== gen) return;
-        this._vbDone = true;
-        this.dataset.veilbreakScore = String(res.score);
-        this.dataset.veilbreakStatus = res.blocked ? "blocked" : "allowed";
-        if (res.blocked) {
+        const g = (this._vbGen = (this._vbGen || 0) + 1), ga = (k) => this.getAttribute(k), rm = ga("mode"), rM = rm ? normM(rm, DM) : DM;
+        const m = POLICY_LOCKED && MODE_RANK[rM] < MODE_RANK[DM] ? DM : rM, ca = ga("anti-cdp"), rC = ca === null ? _DC : !/^(false|0)$/i.test(ca.trim());
+        const ac = POLICY_LOCKED && _DC ? true : rC, msg = ga("deny-message") || "Access denied: automated or stealth browser integrity failure (VEILBREAK_DENIED).";
+        const rt = this._vbRoot || (this._vbRoot = this.attachShadow({ mode: "closed" }));
+        const mk = (t, id, css, txt) => { const e = _cEl(t); if (id) e.id = id; if (css) e.style.cssText = css; if (txt) e.textContent = txt; return e; };
+        const st = mk("style", "", "", ":host{display:block;}");
+        rt.replaceChildren(st, mk("div", "vb-state", "padding:12px;font-family:system-ui,sans-serif;color:#94a3b8;", "Verifying browser integrity..."));
+        let r;
+        try { r = await verify({ mode: m, antiCdp: ac }); }
+        catch { r = { ok: false, blocked: true, score: 6, threshold: tF(m), mode: normM(m, DM), reasons: ["VERIFY_ERROR"] }; }
+        if (!this.isConnected || this._vbGen !== g) return;
+        this._vbDone = true; this.dataset.veilbreakScore = _St(r.score); this.dataset.veilbreakStatus = r.blocked ? "blocked" : "allowed";
+        if (r.blocked) {
           if (!this.hasAttribute("preserve-dom")) this.replaceChildren();
-          const box = mk("div", "vb-denied", "padding:16px;border:1px solid #ef4444;border-radius:8px;background:#1f1215;color:#fecaca;font-family:system-ui,sans-serif;");
-          box.append(mk("strong", "", "", "VEILBREAK_DENIED"), document.createTextNode(" (score " + res.score + "/" + res.threshold + "): " + _v17));
-          root.replaceChildren(stEl, box);
-        } else {
-          root.replaceChildren(stEl, document.createElement("slot"));
-        }
-        this.dispatchEvent(new CustomEvent(res.blocked ? "veilbreak-denied" : "veilbreak-allowed", { detail: res, bubbles: true, composed: true }));
+          const b = mk("div", "vb-denied", "padding:16px;border:1px solid #ef4444;border-radius:8px;background:#1f1215;color:#fecaca;font-family:system-ui,sans-serif;");
+          b.append(mk("strong", "", "", "VEILBREAK_DENIED"), _dc.createTextNode(" (score " + r.score + "/" + r.threshold + "): " + msg));
+          rt.replaceChildren(st, b);
+        } else rt.replaceChildren(st, _cEl("slot"));
+        this.dispatchEvent(new CustomEvent(r.blocked ? "veilbreak-denied" : "veilbreak-allowed", { detail: r, bubbles: true, composed: true }));
       }
     }
     customElements.define("veil-break", VeilBreakElement);
@@ -1455,17 +1651,17 @@ ${openBaseRealmCode}
     for (const c of cs) if (mCR(c)) return true;
     return false;
   }
-  const bHf = () => (typeof document !== "undefined" && document.baseURI) || window.location.href;
+  const bHf = () => (_dc?.baseURI) || _wn.location.href;
 
   function rNH() {
-    const b = new Uint8Array(8);
-    if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(b);
-    else for (let i = 0; i < 8; i++) b[i] = Math.floor(Math.random() * 256);
+    const b = new _U8(8);
+    if (_G.crypto?.getRandomValues) _G.crypto.getRandomValues(b);
+    else for (let i = 0; i < 8; i++) b[i] = _mF(_Math.random() * 256);
     return toHex(b);
   }
   const _rSg = (p, s) => {
     if (!s) return p;
-    const mkA = () => (s.reason !== undefined ? s.reason : (typeof DOMException === "function" ? new DOMException("The operation was aborted.", "AbortError") : new _Error("AbortError")));
+    const mkA = () => (s.reason !== _U ? s.reason : (_gC("DOMException") ? new DOMException("The operation was aborted.", "AbortError") : new _Error("AbortError")));
     if (s.aborted) return _NP.reject(mkA());
     return new _NP((res, rej) => {
       const onA = () => rej(mkA());
@@ -1474,17 +1670,17 @@ ${openBaseRealmCode}
       p.then((v) => { cl(); res(v); }, (e) => { cl(); rej(e); });
     });
   };
-  async function _va(method, reqPath, signal, interactionSnap = undefined, callTs = null) {
-    const tkU = window.location && window.location.origin ? new URL(BASE + "/ticket", window.location.origin).href : BASE + "/ticket";
+  async function _va(method, reqPath, signal, interactionSnap = _U, callTs = null) {
+    const tkU = _wn.location?.origin ? new URL(BASE + "/ticket", _wn.location.origin).href : BASE + "/ticket";
     const tkR = await _q0(tkU, { method: "GET", mode: "same-origin", credentials: "same-origin", cache: "no-store", signal });
     if (!tkR.ok) { const f = _oc(null); f.ok = false; f.response = tkR; return f; }
     let tk;
-    try { tk = await _rSg(tkR.json(), signal); } catch (e) { if (signal && signal.aborted) throw (signal.reason !== undefined ? signal.reason : e); throw new _Error("VB_TICKET_MALFORMED"); }
-    if (!tk || typeof tk !== "object" || Array.isArray(tk) || !_isS(tk.ticket) || !tk.ticket.trim() || !/^[\\t\\x20-\\x7E\\x80-\\xFF]+$/.test(tk.ticket)) {
+    try { tk = await _rSg(tkR.json(), signal); } catch (e) { if (signal && signal.aborted) throw (signal.reason !== _U ? signal.reason : e); throw new _Error("VB_TICKET_MALFORMED"); }
+    if (!tk || typeof tk !== "object" || _Array.isArray(tk) || !_isS(tk.ticket) || !tk.ticket.trim() || !/^[\\t\\x20-\\x7E\\x80-\\xFF]+$/.test(tk.ticket)) {
       throw new _Error("VB_TICKET_MALFORMED");
     }
     const nonce = rNH(), isMut = method !== "GET" && method !== "HEAD";
-    const res = await _rSg(verify({ mode: DM, ticket: tk.ticket, nonce, challenge: tk.challenge || "", difficulty: tk.difficulty || 0, method, path: reqPath, includeInteraction: isMut && Boolean(interactionSnap !== undefined ? interactionSnap : gFLC()), interactionSnap: isMut ? interactionSnap : null, callTs }), signal);
+    const res = await _rSg(verify({ mode: DM, ticket: tk.ticket, nonce, challenge: tk.challenge || "", difficulty: tk.difficulty || 0, method, path: reqPath, includeInteraction: isMut && _B(interactionSnap !== _U ? interactionSnap : gFLC()), interactionSnap: isMut ? interactionSnap : null, callTs }), signal);
     const h = _oc(null);
     h["X-VB-Ticket"] = tk.ticket; h["X-VB-Nonce"] = nonce;
     if (res.attest) h["X-VB-Attest"] = _v8(res.attest);
@@ -1493,82 +1689,64 @@ ${openBaseRealmCode}
   }`) + `
   async function collectHandshakeProof(challenge = "") {
     if (DM === "off") return null;
-    const base = await getProbePromise(_DC, DM, D_D);
-    const needFreshCdp = !_cdpCache || (_pN() - _cCT) > 250;
-    const probe = mergeLiveDynamicSignals(base, { antiCdp: _DC, mode: DM, allowDevTools: D_D, forceCdp: needFreshCdp ? { skipCache: true, allowFullScan: false } : false });
-    const d0 = probe.details || _oc(null);
-    let score = probe.score, flags = probe.flags;
-    if (!cPo() && (flags & 1024) === 0) { score += 4; flags |= 1024; }
-    const ch = _ra(_sSl, stripPipes(challenge), [0, 64]), wr = _ra(_sSl, stripPipes(d0.webglRenderer), [0, 64]);
-    const cdp = (d0.cdpRuntimeEnable || d0.automationGlobalArtifact || d0.webdriver || d0.freshIframeWebdriver) ? 1 : 0;
-    const wk = d0.workerOk ? 1 : 0, ms = Number.isFinite(d0.probeMs) ? _mMx(0, _mMn(60_000, _mR(d0.probeMs))) : 0;` + (_attestKeyParts ? `
-    const k32 = new _U8(32);
-    for (let i = 0; i < 32; i++) k32[i] = (_AK_A[i] ^ _AK_B[i]) & 255;
+    const base = await getProbePromise(_DC, DM, D_D), needFreshCdp = !_cdpCache || (_pN() - _cCT) > 250;
+    const pr = mergeLiveDynamicSignals(base, { antiCdp: _DC, mode: DM, allowDevTools: D_D, forceCdp: needFreshCdp ? { skipCache: true, allowFullScan: false } : false });
+    const d0 = pr.details || _oc(null), pl = pr.platform;
+    let sc = pr.score, fl = pr.flags;
+    if (!cPo() && (fl & 1024) === 0) { sc += 4; fl |= 1024; }
+    const ch = _sl(stripPipes(challenge), 0, 64), wr = _sl(stripPipes(d0.webglRenderer), 0, 64);
+    const cdp = _DC && (d0.cdpRuntimeEnable || d0.automationGlobalArtifact || d0.runtimeInjectionLeak || d0.webdriver || d0.freshIframeWebdriver) ? 1 : 0;
+    const wk = d0.workerOk ? 1 : 0, ms = _nIF(d0.probeMs) ? _mMx(0, _mMn(60_000, _mR(d0.probeMs))) : 0;` + (_attestKeyParts ? `
+    const k32 = new _U8(32); for (let i = 0; i < 32; i++) k32[i] = (_AK_A[i] ^ _AK_B[i]) & 255;
     const _xS = (a) => { let r = ""; for (let i = 0; i < a.length; i++) r += _St.fromCharCode(a[i] ^ 0x5a); return r; };
     const sp = await sha256Bytes(_qg(_xS([12, 24, 5, 13, 110, 5, 9, 10, 31, 25, 38]) + ch));
     let wc = "", wa = "", wg = "", wd = "";
     if (!base.detPrivFarb && !base._rF) {
       try {
-        const c = _dCE ? _ra(_dCE, document, ["canvas"]) : document.createElement("canvas");
-        c.width = c.height = 16;
+        const c = _cEl("canvas"); c.width = c.height = 16;
         const ctx = _cGC ? _ra(_cGC, c, ["2d"]) : c.getContext("2d");
         if (ctx) {
           ctx.fillStyle = "rgb(" + (40 + (sp[0] % 176)) + "," + (40 + (sp[1] % 176)) + "," + (40 + (sp[2] % 176)) + ")";
           if (_cFR) _ra(_cFR, ctx, [0, 0, 16, 16]); else ctx.fillRect(0, 0, 16, 16);
           const im = _cGI ? _ra(_cGI, ctx, [0, 0, 16, 16]) : ctx.getImageData(0, 0, 16, 16);
-          if (im && im.data && im.data.length === 1024) {
-            wc = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg(_xS([25, 104, 30, 38]) + ch + "|"), new _U8(im.data.buffer, im.data.byteOffset, 1024)))), [0, 32]);
-          }
+          if (im?.data?.length === 1024) wc = _sl(toHex(await sha256Bytes(concatU8(_qg(_xS([25, 104, 30, 38]) + ch + "|"), new _U8(im.data.buffer, im.data.byteOffset, 1024)))), 0, 32);
         }
       } catch {}
     }
-if(base._aud&&base._aud.length===2048&&d0.silentAudioNonZeroSamples===0){try{wa=_ra(_sSl,toHex(await sha256Bytes(concatU8(_qg(_xS([27,15,30,38])+ch+"|"),base._aud))),[0,32]);}catch{}}
-if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
+    if (base._aud?.length === 2048 && d0.silentAudioNonZeroSamples === 0) { try { wa = _sl(toHex(await sha256Bytes(concatU8(_qg(_xS([27, 15, 30, 38]) + ch + "|"), base._aud))), 0, 32); } catch {} }
+    if (!base._gPb || (!wc && !wa && d0.webglClearUniqueColors === 1)) {
       let glW = null, glEW = null;
       try {
-        const c = _dCE ? _ra(_dCE, document, ["canvas"]) : document.createElement("canvas");
-        c.width = c.height = 16;
+        const c = _cEl("canvas"); c.width = c.height = 16;
         const g2 = _cGC ? _ra(_cGC, c, ["webgl2", { powerPreference: "default" }]) : c.getContext("webgl2", { powerPreference: "default" });
         glW = g2 || (_cGC ? _ra(_cGC, c, ["webgl", { powerPreference: "default" }]) : c.getContext("webgl", { powerPreference: "default" }));
         if (glW) {
-          const glR = g2 ? _gl2ReadPixels : _g1R;
-          glEW = g2 ? _g2E : _g1E;
-          glW.disable(glW.DITHER);
-          glW.clearColor((40 + (sp[3] % 176)) / 255, (40 + (sp[4] % 176)) / 255, (40 + (sp[5] % 176)) / 255, 1.0);
-          glW.clear(glW.COLOR_BUFFER_BIT);
+          const glR = g2 ? _gl2ReadPixels : _g1R; glEW = g2 ? _g2E : _g1E;
+          glW.disable(glW.DITHER); glW.clearColor((40 + (sp[3] % 176)) / 255, (40 + (sp[4] % 176)) / 255, (40 + (sp[5] % 176)) / 255, 1); glW.clear(glW.COLOR_BUFFER_BIT);
           const px = new _U8(1024);
           if (glR) _ra(glR, glW, [0, 0, 16, 16, glW.RGBA, glW.UNSIGNED_BYTE, px]); else glW.readPixels(0, 0, 16, 16, glW.RGBA, glW.UNSIGNED_BYTE, px);
-          wg = _ra(_sSl, toHex(await sha256Bytes(concatU8(_qg(_xS([29, 22, 38]) + ch + "|"), px))), [0, 32]);
+          wg = _sl(toHex(await sha256Bytes(concatU8(_qg(_xS([29, 22, 38]) + ch + "|"), px))), 0, 32);
         }
       } catch {}
-      finally { if (glW) try { const l = glEW ? _ra(glEW, glW, ["WEBGL_lose_context"]) : glW.getExtension("WEBGL_lose_context"); if (l) l.loseContext(); } catch {} }
+      finally { if (glW) try { (glEW ? _ra(glEW, glW, ["WEBGL_lose_context"]) : glW.getExtension("WEBGL_lose_context"))?.loseContext(); } catch {} }
     }
     if (!base._isSaf && !base._iGk) {
       try {
-        const rt = document.documentElement || document.body;
-        const dpr = window.devicePixelRatio || 1, vvS = window.visualViewport && _isN(window.visualViewport.scale) ? window.visualViewport.scale : 1;
-        const rSt = rt && _isF(window.getComputedStyle) ? window.getComputedStyle(rt) : null;
-        const rZm = Boolean(_mA(vvS - 1) > 1e-3 || (rSt && rSt.transform && rSt.transform !== "none") || (rSt && rSt.zoom && _mA(parseFloat(rSt.zoom) - 1) > 1e-3));
-        if (_mA(dpr - _mR(dpr)) < 1e-6 && rt && !rZm) {
-          const lx = 12 + (sp[6] % 40), ly = 16 + (sp[7] % 40), lw = 64 + (sp[8] % 64), lh = 32 + (sp[9] % 48);
-          const dv = _dCE ? _ra(_dCE, document, ["div"]) : document.createElement("div"), s = dv.style;
-          s.all = "initial"; s.position = "fixed"; s.left = lx + "px"; s.top = ly + "px"; s.width = lw + "px"; s.height = lh + "px"; s.margin = s.padding = s.border = "0"; s.boxSizing = "border-box"; s.visibility = "hidden";
-          rt.appendChild(dv);
-          try {
-            const rc = dv.getBoundingClientRect();
-            wd = _ra(_sSl, await sha256Hex(_xS([30, 21, 23, 38]) + ch + "|" + rc.left.toFixed(4) + "|" + rc.top.toFixed(4) + "|" + rc.width.toFixed(4) + "|" + rc.height.toFixed(4)), [0, 32]);
-          } finally { dv.remove(); }
+        const rt = _dc.documentElement || _dc.body;
+        if (!_isZm(rt)) {
+          const dv = _cEl("div"), s = dv.style;
+          s.all = "initial"; s.position = "fixed"; s.left = (12 + (sp[6] % 40)) + "px"; s.top = (16 + (sp[7] % 40)) + "px"; s.width = (64 + (sp[8] % 64)) + "px"; s.height = (32 + (sp[9] % 48)) + "px"; s.margin = s.padding = s.border = "0"; s.boxSizing = "border-box"; s.visibility = "hidden";
+          try { rt.appendChild(dv); const rc = dv.getBoundingClientRect(); wd = _sl(await sha256Hex(_xS([30, 21, 23, 38]) + ch + "|" + rc.left.toFixed(4) + "|" + rc.top.toFixed(4) + "|" + rc.width.toFixed(4) + "|" + rc.height.toFixed(4)), 0, 32); }
+          finally { try { dv.remove(); } catch {} }
         }
       } catch {}
     }
-    const d = await hmacSha256Hex(k32, _xS([12, 24, 5, 18, 9, 5, 12, 110, 38]) + ch + "|" + score + "|" + flags + "|" + probe.platform + "|" + cdp + "|" + wr + "|" + wk + "|" + ms + "|" + wc + "|" + wa + "|" + wg + "|" + wd);
-    const out = _oc(null);
-    out.v = 4; out.ch = ch; out.s = score; out.f = flags; out.p = probe.platform; out.cdp = cdp; out.wr = wr; out.wk = wk; out.ms = ms; out.wc = wc; out.wa = wa; out.wg = wg; out.wd = wd; out.d = d;
-    return out;` : `
-    const d = await sha256Hex("VB_HS_V3|" + ch + "|" + score + "|" + flags + "|" + probe.platform + "|" + cdp + "|" + wr + "|" + wk + "|" + ms);
-    const out = _oc(null);
-    out.v = 3; out.ch = ch; out.s = score; out.f = flags; out.p = probe.platform; out.cdp = cdp; out.wr = wr; out.wk = wk; out.ms = ms; out.d = d;
-    return out;`) + `
+    const d = await hmacSha256Hex(k32, _xS([12, 24, 5, 18, 9, 5, 12, 110, 38]) + ch + "|" + sc + "|" + fl + "|" + pl + "|" + cdp + "|" + wr + "|" + wk + "|" + ms + "|" + wc + "|" + wa + "|" + wg + "|" + wd);
+    const o = _oc(null); o.v = 4; o.ch = ch; o.s = sc; o.f = fl; o.p = pl; o.cdp = cdp; o.wr = wr; o.wk = wk; o.ms = ms; o.wc = wc; o.wa = wa; o.wg = wg; o.wd = wd; o.d = d;
+    return o;` : `
+    const d = await sha256Hex("VB_HS_V3|" + ch + "|" + sc + "|" + fl + "|" + pl + "|" + cdp + "|" + wr + "|" + wk + "|" + ms);
+    const o = _oc(null); o.v = 3; o.ch = ch; o.s = sc; o.f = fl; o.p = pl; o.cdp = cdp; o.wr = wr; o.wk = wk; o.ms = ms; o.d = d;
+    return o;`) + `
   }` + (unified ? "" : `
 
   const BH = ["content-encoding", "content-language", "content-location", "content-type"];
@@ -1576,25 +1754,18 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
   const mkHoH = (src) => { const h = new _Hd(); for (const k of HOH) { const v = hOp(_hG, "get", src, k); if (v !== null) hOp(_hS, "set", h, k, v); } return h; };
   const RIK=["method","headers","body","referrer","referrerPolicy","mode","credentials","cache","redirect","integrity","keepalive","signal","priority","duplex","window"];
   const MRB=4 * 1024 * 1024;
-  const hOp=(fn,m,h,k,v)=>(fn?_ra(fn,h,v!==undefined?[k,v]:[k]):h[m](k,v));
-  const _vb=(h,a)=>{for(const k of["X-VB-Ticket","X-VB-Nonce","X-VB-Attest"])if(a&&a[k]!==undefined)hOp(_hS,"set",h,k,a[k]);};
+  const hOp=(fn,m,h,k,v)=>(fn?_ra(fn,h,v!==_U?[k,v]:[k]):h[m](k,v));
+  const _vb=(h,a)=>{for(const k of["X-VB-Ticket","X-VB-Nonce","X-VB-Attest"])if(a&&a[k]!==_U)hOp(_hS,"set",h,k,a[k]);};
   const wMd = (m) => { const s = _St(m), u = s.toUpperCase(); return /^(?:GET|POST|PUT|DELETE|HEAD|OPTIONS)$/.test(u) ? u : s; };
-  const getBG=(C,p)=>{if(typeof C==="function")for(let o=C.prototype;o;o=_gP(o)){const d=_gopd(o,p);if(d&&d.get)return d.get;}return null;};
-  const mkB=(C,p,w)=>{const g=getBG(C,p);return(v)=>{if(!v||typeof v!=="object")return false;if(g){try{return typeof _ra(g,v,[])===w;}catch{return false;}}return typeof C==="function"&&v instanceof C;};};
-  const _abG=getBG(typeof ArrayBuffer==="function"?ArrayBuffer:null,"byteLength");
-  const _blG=getBG(typeof Blob==="function"?Blob:null,"size");
-  const isAb=mkB(typeof ArrayBuffer==="function"?ArrayBuffer:null,"byteLength","number");
-  const _v6=mkB(typeof Blob==="function"?Blob:null,"size","number");
-  const isRs=mkB(typeof ReadableStream==="function"?ReadableStream:null,"locked","boolean");
-  const _rqU=getBG(typeof Request==="function"?Request:null,"url");
-  const _rqM=getBG(typeof Request==="function"?Request:null,"method");
-  const rGU=(v)=>{if(!v||typeof v!=="object")return null;if(_rqU){try{const u=_ra(_rqU,v,[]);return _isS(u)?u:null;}catch{return null;}}return typeof Request==="function"&&v instanceof Request&&_isS(v.url)?v.url:null;};
-  const iDo=(b)=>Boolean(b&&typeof b==="object"&&((typeof Document==="function"&&b instanceof Document)||b.nodeType===9));
-  const mkMB=(C,m,a)=>{const fn=typeof C==="function"&&C.prototype?C.prototype[m]:null;return(v)=>{if(!v||typeof v!=="object")return false;if(fn){try{_ra(fn,v,a);return true;}catch{return false;}}return typeof C==="function"&&v instanceof C;};};
-  const isFd=mkMB(typeof FormData==="function"?FormData:null,"has",[""]);
-  const isUsp=mkMB(typeof URLSearchParams==="function"?URLSearchParams:null,"has",[""]);
-  const _uS=typeof URLSearchParams==="function"&&URLSearchParams.prototype?URLSearchParams.prototype.toString:null;
-  const _vo=(d)=>{if(typeof XMLSerializer==="function"){try{return new XMLSerializer().serializeToString(d);}catch{}}return d?.documentElement?.outerHTML||"";};
+  const getBG=(C,p)=>{if(_isF(C))for(let o=C.prototype;o;o=_gP(o)){const d=_gopd(o,p);if(d&&d.get)return d.get;}return null;};
+  const mkB=(C,p,w)=>{const g=getBG(C,p);return(v)=>{if(!v||typeof v!=="object")return false;if(g){try{return typeof _ra(g,v,[])===w;}catch{return false;}}return _isF(C)&&v instanceof C;};};
+  const _AB=_gC("ArrayBuffer"),_TD=_gC("TextDecoder"),_USP=_gC("URLSearchParams"),_RQ=_gC("Request"),_abG=getBG(_AB,"byteLength"),_blG=getBG(_Blob,"size");
+  const isAb=mkB(_AB,"byteLength","number"),_v6=mkB(_Blob,"size","number"),isRs=mkB(_gC("ReadableStream"),"locked","boolean"),_rqU=getBG(_RQ,"url"),_rqM=getBG(_RQ,"method");
+  const rGU=(v)=>{if(!v||typeof v!=="object")return null;if(_rqU){try{const u=_ra(_rqU,v,[]);return _isS(u)?u:null;}catch{return null;}}return _RQ&&v instanceof _RQ&&_isS(v.url)?v.url:null;};
+  const iDo=(b)=>_B(b&&typeof b==="object"&&((_q7&&b instanceof _q7)||b.nodeType===9));
+  const mkMB=(C,m,a)=>{const fn=_isF(C)&&C.prototype?C.prototype[m]:null;return(v)=>{if(!v||typeof v!=="object")return false;if(fn){try{_ra(fn,v,a);return true;}catch{return false;}}return _isF(C)&&v instanceof C;};};
+  const isFd=mkMB(_gC("FormData"),"has",[""]),isUsp=mkMB(_USP,"has",[""]),_uS=_USP?.prototype?.toString||null;
+  const _vo=(d)=>{const X=_gC("XMLSerializer");if(X){try{return new X().serializeToString(d);}catch{}}return d?.documentElement?.outerHTML||"";};
   const u8L=(s,lim=Infinity)=>{
     if(s.length>lim)return lim + 1;
     let n=0;
@@ -1644,7 +1815,7 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
     if(_isS(b))return u8L(b,lim);
     if(_v6(b))return bSz(b);
     if(isAb(b))return _abG?_ra(_abG,b,[]):b.byteLength;
-    if(typeof ArrayBuffer==="function"&&ArrayBuffer.isView(b))return b.byteLength;
+    if(_AB&&_AB.isView(b))return b.byteLength;
     if(isUsp(b))return u8L(_uS?_ra(_uS,b,[]):b.toString(),lim);
     if(iDo(b))return u8L(_vo(b),lim);
     if(!fb)return NaN;
@@ -1708,11 +1879,11 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
     if(!allowBodyOnly)return false;
     if(!(getRh("content-type")||"").toLowerCase().includes("json")||!_isF(resp.clone))return false;
     const jCl=Number(getRh("content-length"));
-    if(Number.isFinite(jCl)&&jCl>8192)return false;
-    if(typeof _setTimeout!=="function")return false;
+    if(_nIF(jCl)&&jCl>8192)return false;
+    if(!_isF(_sTo))return false;
     let tId=null,tOut=false,rT;
     const tP=new _NP((r)=>{rT=r;});
-    try{tId=_setTimeout(()=>{tOut=true;rT(null);},150);}catch{return false;}
+    try{tId=_sTo(()=>{tOut=true;rT(null);},150);}catch{return false;}
     if(tId==null)return false;
     try{
       const rc=resp.clone();
@@ -1720,7 +1891,7 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
         const rd=rc.body.getReader();
         const ab=await _NP.race([rCp(rd,[],0,8192,null,null,()=>tOut),tP]);
         if(tOut)try{rd.cancel().catch(()=>{});}catch{}
-        if(ab)return Boolean(_jP(new TextDecoder().decode(ab))?.error === "VEILBREAK_DENIED");
+        if(ab)return Boolean(_jP(new _TD().decode(ab))?.error === "VEILBREAK_DENIED");
       }else if(_isF(rc.json)){
         const pj=await _NP.race([rc.json().catch(()=>null),tP]);
         return Boolean(pj&&pj.error === "VEILBREAK_DENIED");
@@ -1733,8 +1904,8 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
     if(b==null||_isS(b)||_v6(b)||isRs(b))return b;
     if(iDo(b)&&_isF(b.cloneNode))return b.cloneNode(true);
     if(isAb(b))return new _U8(b).slice().buffer;
-    if(typeof ArrayBuffer==="function"&&ArrayBuffer.isView(b))return new _U8(b.buffer,b.byteOffset,b.byteLength).slice();
-    if(isUsp(b))return new URLSearchParams(_uS?_ra(_uS,b,[]):b.toString());
+    if(_AB&&_AB.isView(b))return new _U8(b.buffer,b.byteOffset,b.byteLength).slice();
+    if(isUsp(b))return new _USP(_uS?_ra(_uS,b,[]):b.toString());
     if(isFd(b)){const fd=new FormData();if(_isF(b.forEach))b.forEach((v,k)=>fd.append(k,v));else if(_isF(b.entries))for(const[k,v]of b.entries())fd.append(k,v);return fd;}
     return "" + b;
   };
@@ -1744,36 +1915,34 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
     if(!u)return null;
     try{
       const p=new URL(u,bHf());
-      return(p.protocol==="http:"||p.protocol==="https:")&&p.origin!==window.location.origin?p.href:null;
+      return(p.protocol==="http:"||p.protocol==="https:")&&p.origin!==_wn.location.origin?p.href:null;
     }catch{return null;}
   };
-  const ORq=typeof Request==="function"?Request:null;
-  const oRqC=ORq&&ORq.prototype&&_isF(ORq.prototype.clone)?ORq.prototype.clone:null;
-  const rSm=mWM();
-  const _vx=(b)=>b!=null&&!isRs(b)&&(_isS(b)||_v6(b)||isAb(b)||(typeof ArrayBuffer==="function"&&ArrayBuffer.isView(b))||isUsp(b)||isFd(b))&&!bCap(b,MRB);
+  const ORq=_RQ,oRqC=ORq?.prototype&&_isF(ORq.prototype.clone)?ORq.prototype.clone:null,rSm=mWM();
+  const _vx=(b)=>b!=null&&!isRs(b)&&(_isS(b)||_v6(b)||isAb(b)||(_AB&&_AB.isView(b))||isUsp(b)||isFd(b))&&!bCap(b,MRB);
   let rPx=null;
 
   if(_q0&&DM!=="off"&&!UNIFIED_MODE){
-    if(ORq&&typeof Proxy==="function"){
+    if(ORq&&_gC("Proxy")){
       try{
         rPx=new Proxy(ORq,{
           construct(t,a,nt){
             const ini=a[1];
-            let hasB=false,capB=undefined,cA=a;
-            if(ini!==null&&(typeof ini==="object"||typeof ini==="function")){
+            let hasB=false,capB=_U,cA=a;
+            if(ini!==null&&(typeof ini==="object"||_isF(ini))){
               capB=ini.body;
-              hasB=capB!==undefined;
+              hasB=capB!==_U;
               cA=[a[0],new Proxy(ini,{get(o,p){return p==="body"?capB:_qm.get(o,p,o);}})];
             }
             const inst=_qm.construct(t,cA,nt);
             try{
-              const sm=hasB?_vx(capB):Boolean(a[0]&&rSm&&_wmGet&&_ra(_wmGet,rSm,[a[0]]));
+              const sm=hasB?_vx(capB):_B(a[0]&&rSm&&_wmGet&&_ra(_wmGet,rSm,[a[0]]));
               if(sm&&rSm&&_wmSet)_ra(_wmSet,rSm,[inst,true]);
             }catch{}
             return inst;
           },
         });
-        window.Request=rPx;
+        _wn.Request=rPx;
       }catch{}
     }
     if(oRqC){
@@ -1985,9 +2154,9 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
     const xMS=_isF(xMD?.set)?xMD.set:null;
     const xWD=xPr?_gopd(xPr,"withCredentials"):null;
     const xWS=_isF(xWD?.set)?xWD.set:null;
-    const isPU=(u)=>Boolean(u&&(u.protocol==="http:"||u.protocol==="https:")&&u.origin===window.location.origin&&!isGC(u.pathname)&&isProtectedPath(u.pathname));
+    const isPU=(u)=>_B(u&&(u.protocol==="http:"||u.protocol==="https:")&&u.origin===_wn.location.origin&&!isGC(u.pathname)&&isProtectedPath(u.pathname));
     const fEv=(t,n)=>{try{t.dispatchEvent(new(_Ev||Event)(n));}catch{}};
-    const fPg=(t,n,o)=>{if(typeof ProgressEvent!=="undefined")try{t.dispatchEvent(new ProgressEvent(n,o));}catch{}};
+    const fPg=(t,n,o)=>{const PE=_gC("ProgressEvent");if(PE)try{t.dispatchEvent(new PE(n,o));}catch{}};
     const xMt=mWM(),fXh=_oc(null),_fV=_oc(null);
     let fBc=0,_opSeq=0;
     const mkSym=(n)=>(_Sy?_Sy(n):"__" + n);
@@ -2022,10 +2191,10 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       const armT=()=>{
         const curN=_pN(),rem=_mC(dl - curN);
         if(rem<=0){m.queued=m.inFlight=false;fRs(xhr,m,"timeout");return true;}
-        if(!_setTimeout)return false;
+        if(!_sTo)return false;
         const capped=rem>2147483647;
         try{
-          m.tId2=_setTimeout(()=>{
+          m.tId2=_sTo(()=>{
             const c=gMt(xhr);
             if(c!==m||c.opId!==opId||c._tG!==_tG||m.completed)return;
             if(!capped&&_pN()<=curN){m.queued=m.inFlight=false;fRs(xhr,m,"timeout");return;}
@@ -2181,18 +2350,18 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       return "";
     };
     const mDc=(m,fb="",u8=null)=>{
-      if(typeof TextDecoder!=="function")return null;
+      if(!_TD)return null;
       const b=bSn(u8);
-      if(b)try{return new TextDecoder(b);}catch{}
+      if(b)try{return new _TD(b);}catch{}
       const c=gCL(m,fb);
-      if(c)try{return new TextDecoder(c);}catch{}
-      return new TextDecoder("utf-8");
+      if(c)try{return new _TD(c);}catch{}
+      return new _TD("utf-8");
     };
     const hEC=(m,fb="")=>{
-      if(typeof TextDecoder!=="function")return false;
+      if(!_TD)return false;
       const c=gCL(m,fb);
       if(!c)return false;
-      try{new TextDecoder(c);return true;}catch{return false;}
+      try{new _TD(c);return true;}catch{return false;}
     };
     const dDE=(u8,isHtml)=>{
       const n=u8?u8.byteLength:0;
@@ -2203,14 +2372,14 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       if(!isHtml){
         if(n>=4&&u8[0]===0x3c&&!u8[1]&&u8[2]===0x3f&&!u8[3])return "utf-16le";
         if(n>=4&&!u8[0]&&u8[1]===0x3c&&!u8[2]&&u8[3]===0x3f)return "utf-16be";
-        let s="";for(let i=0,l=_mMn(256,n);i<l;i++)s +=String.fromCharCode(u8[i]);
+        let s="";for(let i=0,l=_mMn(256,n);i<l;i++)s +=_St.fromCharCode(u8[i]);
         const xm = /^\\s*<\\?xml\\b[^>]*?\\bencoding\\s*=\\s*(?:"([^"]+)"|'([^']+)')/i.exec(s);
-        if(xm){const e=(xm[1]||xm[2]||"").trim();if(e)try{new TextDecoder(e);return e;}catch{}}
+        if(xm){const e=(xm[1]||xm[2]||"").trim();if(e)try{new _TD(e);return e;}catch{}}
         return "utf-8";
       }
       const lim=_mMn(1024,n);
       let s="";
-      for(let i=0;i<lim;i++)s +=String.fromCharCode(u8[i]);
+      for(let i=0;i<lim;i++)s +=_St.fromCharCode(u8[i]);
       s = s.replace(/<!--[\\s\\S]*?(?:-->|$)/g, "");
       const mRe = /<meta\\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
       let m;
@@ -2230,7 +2399,7 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
         if(enc){
           const lo=enc.toLowerCase();
           if(lo==="utf-16"||lo==="utf-16le"||lo==="utf-16be")return "utf-8";
-          try{new TextDecoder(enc);return enc;}catch{}
+          try{new _TD(enc);return enc;}catch{}
         }
       }
       return "utf-8";
@@ -2417,17 +2586,17 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       return doc;
     };
     const mDk=(t,m,allowHtml=true)=>{
-      const mt=_St(m||"").split(";")[0].trim().toLowerCase(),k=(allowHtml&&mt==="text/html")?mt:(!mt||mt==="text/xml"||mt==="application/xml"||mt.endsWith("+xml")?"application/xml":"");
+      const mt=_St(m||"").split(";")[0].trim().toLowerCase(),k=(allowHtml&&mt==="text/html")?mt:(!mt||mt==="text/xml"||mt==="application/xml"||mt.endsWith("+xml")?"application/xml":""),DP=_gC("DOMParser");
       if(!k)return null;
-      const _vr=typeof window!=="undefined"&&Boolean(window.trustedTypes&&!window.trustedTypes.defaultPolicy);
-      if(k==="application/xml"&&(_dpTTB&&_vr||typeof DOMParser!=="function")){
+      const _vr=_B(_wn.trustedTypes&&!_wn.trustedTypes.defaultPolicy);
+      if(k==="application/xml"&&(_dpTTB&&_vr||!DP)){
         try{return pXD(_St(t));}catch{return null;}
       }
-      if(typeof DOMParser!=="function")return null;
+      if(!DP)return null;
       try{
-        const dp=new DOMParser(),doc=dp.parseFromString(t,k);
+        const dp=new DP(),doc=dp.parseFromString(t,k);
         if(k==="application/xml"&&doc){
-          if(_xEN===undefined){
+          if(_xEN===_U){
             try{
               const p0=dp.parseFromString("<",k)?.getElementsByTagName?.("parsererror")?.[0];
               _xEN=p0&&_isS(p0.namespaceURI)?p0.namespaceURI:"http://www.mozilla.org/newlayout/xml/parsererror.xml";
@@ -2450,10 +2619,10 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       }
     };
     const bAu=(u,p)=>{
-      if(typeof btoa!=="function")return "";
+      if(!_isF(_G.btoa))return "";
       const raw=_St(u??"")+ ":" + _St(p??"");
       try{
-        if(typeof TextEncoder==="function"){let s="";for(const b of new TextEncoder().encode(raw))s +=String.fromCharCode(b);return "Basic " + btoa(s);}
+        if(_TE){let s="";for(const b of new _TE().encode(raw))s +=_St.fromCharCode(b);return "Basic " + btoa(s);}
         return "Basic " + btoa(raw);
       }catch{return "";}
     };
@@ -2461,7 +2630,7 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
     xPr.open=function veilBreakXhrOpen(method,url){
       const argc=arguments.length;
       if(argc<2)return oOp.apply(this,arguments);
-      const ms=_St(method),us=_St(url),ab=argc>=3?Boolean(arguments[2]):true,cArgs=[ms,us];
+      const ms=_St(method),us=_St(url),ab=argc>=3?_B(arguments[2]):true,cArgs=[ms,us];
       if(argc>=3)cArgs.push(ab);
       if(argc>=4)cArgs.push(arguments[3]!=null?_St(arguments[3]):null);
       if(argc>=5)cArgs.push(arguments[4]!=null?_St(arguments[4]):null);
@@ -2473,11 +2642,11 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
         if(ENF){dPr(this,XHR_FAIL_SYM,1);throw new _Error("VeilBreak: XHR metadata storage full");}
         _vp(this);delWm(this,prev);
       }else{try{delete this[XHR_FAIL_SYM];}catch{}}
-      const hadS=Boolean(this[SSM]),hasP=Boolean(prev||hadS),pRs=hasP&&_isN(this.readyState)?this.readyState:0;
-      const needR=Boolean((prev&&prev._iPr&&(prev.completed||prev.abU||pRs>=2))||(!prev&&hadS&&pRs!==1));
+      const hadS=_B(this[SSM]),hasP=_B(prev||hadS),pRs=hasP&&_isN(this.readyState)?this.readyState:0;
+      const needR=_B((prev&&prev._iPr&&(prev.completed||prev.abU||pRs>=2))||(!prev&&hadS&&pRs!==1));
       let natRs=false;
       const tRs=()=>{natRs=true;},bRs=(on)=>{const f=on?this.addEventListener:this.removeEventListener;if(needR&&_isF(f))try{_ra(f,this,["readystatechange",tRs]);}catch{}};
-      const kRs=!xRG||Boolean(xRS),sv=hasP?XPR.map((p)=>[p,_gopd(this,p)]):null;
+      const kRs=!xRG||_B(xRS),sv=hasP?XPR.map((p)=>[p,_gopd(this,p)]):null;
       if(hasP)clrS(this,kRs);
       bRs(true);
       let _vt;
@@ -2509,20 +2678,20 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       const hn=_St(name),hv=_St(value),m=gMt(this),rs=_isN(this.readyState)?this.readyState:0;
       if(rs===0||rs>=2||(m&&(m.completed||m.inFlight||m.queued||m.abU)))bXS();
       const res=oSH.call(this,hn,hv);
-      if(m&&Array.isArray(m.headers))m.headers.push([hn,hv]);
+      if(m&&_Array.isArray(m.headers))m.headers.push([hn,hv]);
       return res;
     };
     xPr.abort=function veilBreakXhrAbort(){
       clrS(this);
-      const m=gMt(this),_wAc=Boolean(m&&(m.queued||m._rK||m.inFlight)),_wOw=Boolean(m&&m._iPr&&_wAc);
-      const _qw=Boolean(m&&m._iPr&&m.completed&&!_wAc),_rU=_wOw||_qw,_kTm=Boolean(_qw&&m.dispatching);
+      const m=gMt(this),_wAc=_B(m&&(m.queued||m._rK||m.inFlight)),_wOw=_B(m&&m._iPr&&_wAc);
+      const _qw=_B(m&&m._iPr&&m.completed&&!_wAc),_rU=_wOw||_qw,_kTm=_B(_qw&&m.dispatching);
       const aId=m&&!_kTm?++_opSeq:(m?m.opId:0);
-      const hadUp=Boolean(_wOw&&m&&m.uploadPending&&this.upload);
+      const hadUp=_B(_wOw&&m&&m.uploadPending&&this.upload);
       if(m){
         m.opId=aId;m.queued=m.inFlight=m.uploadPending=false;
         if(_rU){m.abU=true;m.headers=[];m.oAg=null;}
         rstH(m);
-        if(!iSO(this,m,aId))return undefined;
+        if(!iSO(this,m,aId))return _U;
       }
       const res=oAb.call(this);
       try{delete this[XHR_FAIL_SYM];}catch{}
@@ -2544,31 +2713,31 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
       return res;
     };
 
-    function rXt(self,meta,opId,tU,rMd,body,allowRetry,clickSnapAtCall=undefined,callTs=null,sBH=false){
+    function rXt(self,meta,opId,tU,rMd,body,allowRetry,clickSnapAtCall=_U,callTs=null,sBH=false){
       const reqUp=_St(rMd).toUpperCase();
       const wOn=(sym,k,protoSet,init,onSet)=>{
         if((!_ra(_hO,self,[k])&&protoSet)||_ra(_hO,self,[sym]))return;
         try{
           _dD(self,sym,init,true,true,false);
-          _dp(self,k,{get(){return self[sym]!==undefined?self[sym]:init;},set(v){return onSet(v);},enumerable:true,configurable:true});
+          _dp(self,k,{get(){return self[sym]!==_U?self[sym]:init;},set(v){return onSet(v);},enumerable:true,configurable:true});
         }catch{}
       };
       wOn(RSM,"responseType",xTS,_isS(self.responseType)?self.responseType:"",(v)=>sRtG(self,v,(nv)=>_dD(self,RSM,_St(nv),true,true,false)));
       wOn(TSM,"timeout",xMS,_isN(self.timeout)?self.timeout:0,(v)=>{_dD(self,TSM,Number(v)||0,true,true,false);syTo(self,gMt(self));});
-      wOn(WSM,"withCredentials",xWS,Boolean(meta.wCr),(v)=>sWcG(self,v,(nv)=>_dD(self,WSM,nv,true,true,false)));
+      wOn(WSM,"withCredentials",xWS,_B(meta.wCr),(v)=>sWcG(self,v,(nv)=>_dD(self,WSM,nv,true,true,false)));
       const isCur=()=>{const c=gMt(self);return c===meta&&c.opId===opId&&!c.completed&&!c.abU;};
       const dInn=(atH,canRetry=allowRetry)=>{
         if(meta.deadlineAt>0&&_pN()>=meta.deadlineAt){failXhr(self,0,"timeout",meta);return;}
-        const hasAtt=Boolean(atH&&(atH["X-VB-Ticket"]!==undefined||atH["X-VB-Nonce"]!==undefined||atH["X-VB-Attest"]!==undefined));
+        const hasAtt=_B(atH&&(atH["X-VB-Ticket"]!==_U||atH["X-VB-Nonce"]!==_U||atH["X-VB-Attest"]!==_U));
         const noHash=tU.origin + tU.pathname + tU.search,hdrs=new _Hd();
         for(const[hk,hv]of meta.headers){
           if (hk.toLowerCase().startsWith("x-vb-")) continue;
           if(sBH&&BH.includes(hk.toLowerCase()))continue;
           try{hOp(_vd,"append",hdrs,hk,hv);}catch{}
         }
-        const hAc=Boolean(meta.oAg&&meta.oAg.length>=4&&(meta.oAg[3]!=null||meta.oAg[4]!=null));
-        const hUc=Boolean(tU.username||tU.password);
-        if(tU.protocol==="https:"&&tU.origin===window.location.origin&&(hAc||hUc)&&!hOp(_hG,"get",hdrs,"authorization")){
+        const hAc=_B(meta.oAg&&meta.oAg.length>=4&&(meta.oAg[3]!=null||meta.oAg[4]!=null));
+        const hUc=_B(tU.username||tU.password);
+        if(tU.protocol==="https:"&&tU.origin===_wn.location.origin&&(hAc||hUc)&&!hOp(_hG,"get",hdrs,"authorization")){
           const decU=(v)=>{try{return decodeURIComponent(v);}catch{return v;}};
           const cu=hAc&&meta.oAg[3]!=null?meta.oAg[3]:(hUc?decU(tU.username):"");
           const cp=hAc&&meta.oAg[4]!=null?meta.oAg[4]:(hUc?decU(tU.password):"");
@@ -2579,29 +2748,29 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
           _vb(hdrs,atH);
           if(reqUp==="GET"||reqUp==="HEAD")try{hOp(_hS,"set",hdrs,"X-VB-Handoff","1");}catch{}
         }
-        let sendB=isMut(reqUp)&&body!=null?body:undefined;
+        let sendB=isMut(reqUp)&&body!=null?body:_U;
         const fU8=()=>{
           const curCt=hOp(_hG,"get",hdrs,"content-type");
           if(!curCt)return;
           const norm = curCt.replace(/(;\\s*charset\\s*=\\s*)(?:"(?:\\\\.|[^"])*"|[^;\\s]+)/gi, "$1UTF-8");
           if(norm!==curCt)try{hOp(_hS,"set",hdrs,"Content-Type",norm);}catch{}
         };
-        if(sendB!==undefined&&iDo(sendB)){
-          const isHtmD=(typeof HTMLDocument==="function"&&sendB instanceof HTMLDocument)||_St(sendB.contentType||"").toLowerCase()==="text/html";
+        if(sendB!==_U&&iDo(sendB)){
+          const HD=_gC("HTMLDocument"),isHtmD=(HD&&sendB instanceof HD)||_St(sendB.contentType||"").toLowerCase()==="text/html";
           const ct=(isHtmD?"text/html":"application/xml")+ ";charset=UTF-8";
           sendB=_vo(sendB);
           if(!hOp(_hG,"get",hdrs,"content-type"))try{hOp(_hS,"set",hdrs,"Content-Type",ct);}catch{}
           else fU8();
-        }else if(sendB!==undefined&&(_isS(sendB)||isUsp(sendB))){
+        }else if(sendB!==_U&&(_isS(sendB)||isUsp(sendB))){
           fU8();
         }
-        const upB=!meta._uD&&isMut(reqUp)&&sendB!==undefined?upLen(sendB):NaN,upFin=Number.isFinite(upB);
-        if(isMut(reqUp)&&sendB!==undefined&&self.upload&&!meta._uD&&!meta._upS){
+        const upB=!meta._uD&&isMut(reqUp)&&sendB!==_U?upLen(sendB):NaN,upFin=_nIF(upB);
+        if(isMut(reqUp)&&sendB!==_U&&self.upload&&!meta._uD&&!meta._upS){
           meta._upS=true;
           fPg(self.upload,"loadstart",{lengthComputable:upFin,loaded:0,total:upFin?upB:0});
           if(!isCur())return;
         }
-        const reqAc=typeof AbortController==="function"?new AbortController():null,rTk=++_opSeq;
+        const AC=_gC("AbortController"),reqAc=AC?new AC():null,rTk=++_opSeq;
         meta._rK=rTk;meta.abC=reqAc;
         const iCR=()=>isCur()&&meta._rK===rTk;
         const _v3=()=>{if(!iCR())return;fRs(self,meta);};
@@ -2701,14 +2870,14 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
               const nBd=loaded===0&&(resp.body===null||reqUp==="HEAD"||resp.status===204||resp.status===205||resp.status===304);
               const doneL=()=>{if(meta.deadlineAt>0&&_pN()>=meta.deadlineAt){cTm(meta);fRs(self,meta,"timeout");return;}meta._rK=0;meta.abC=null;meta.sCan=null;dPr(self,"readyState",4);endDispatch(self, meta, opId, "load",{lengthComputable:lc,loaded,total});};
               const pBX=(buf,isH,mt,onDoc,onFail)=>{
-                if(typeof URL!=="function"||!_isF(URL.createObjectURL)||typeof Blob!=="function"){onFail();return;}
+                if(!_URL||!_isF(_URL.createObjectURL)||!_Blob){onFail();return;}
                 let bT=fMm(_eMm);const bEss=bT.split(";")[0];
                 if(isH&&bEss!=="text/html")bT="text/html";
                 else if(!isH&&bEss!=="text/xml"&&bEss!=="application/xml"&&!bEss.endsWith("+xml"))bT="application/xml";
                 if(!gCL(bT)){const effCs=gCL(self[MSM],respCt);if(effCs)bT +=";charset=" + effCs;}
                 let bU=null,bDn=false;
-                try{bU=URL.createObjectURL(new Blob([buf||new ArrayBuffer(0)],{type:bT}));}catch{onFail();return;}
-                const rev=()=>{if(bU){const u=bU;bU=null;if(_isF(URL.revokeObjectURL))try{URL.revokeObjectURL(u);}catch{}}};
+                try{bU=_URL.createObjectURL(new _Blob([buf||new _AB(0)],{type:bT}));}catch{onFail();return;}
+                const rev=()=>{if(bU){const u=bU;bU=null;if(_isF(_URL.revokeObjectURL))try{_URL.revokeObjectURL(u);}catch{}}};
                 const bx=new OrigXHR();meta.abC={abort(){bDn=true;try{oAb.call(bx);}catch{}rev();}};
                 try{oOp.call(bx,"GET",bU,true);if(xTS)_ra(xTS,bx,["document"]);else bx.responseType="document";}catch{bDn=true;rev();onFail();return;}
                 const bFin=(ok)=>{
@@ -2728,7 +2897,7 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
                 if(!rt){
                   const u8=new _U8(fBf),mt0=_St(_eMm||"").split(";")[0].trim().toLowerCase();
                   const _v11=!mt0||mt0==="text/xml"||mt0==="application/xml"||mt0.endsWith("+xml");
-                  const xT=_v11&&!hEC(self[MSM],respCt)&&typeof TextDecoder==="function"?new TextDecoder(dDE(u8,false)).decode(u8):_tB;
+                  const xT=_v11&&!hEC(self[MSM],respCt)&&_TD?new _TD(dDE(u8,false)).decode(u8):_tB;
                   dPr(self,"responseText",xT);dPr(self,"response",xT);
                   const xD=_v11&&!nBd?mDk(xT,_eMm,false):null;
                   if(xD===_TB){
@@ -2745,14 +2914,14 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
                 }
               }
               else if(rt==="arraybuffer"){dPr(self,"response",fBf);iPr("responseText","responseXML");}
-              else if(rt==="blob"){dPr(self,"response",typeof Blob==="function"?new Blob([fBf],{type:fMm(_eMm)}):fBf);iPr("responseText","responseXML");}
-              else if(rt==="json"){let jv=null;try{jv=_jP(typeof TextDecoder==="function"?new TextDecoder("utf-8").decode(new _U8(fBf)):dTx());}catch{}dPr(self,"response",jv);iPr("responseText","responseXML");}
+              else if(rt==="blob"){dPr(self,"response",_Blob?new _Blob([fBf],{type:fMm(_eMm)}):fBf);iPr("responseText","responseXML");}
+              else if(rt==="json"){let jv=null;try{jv=_jP(_TD?new _TD("utf-8").decode(new _U8(fBf)):dTx());}catch{}dPr(self,"response",jv);iPr("responseText","responseXML");}
               else if(rt==="document"){
                 if(nBd){
                   dPr(self,"response",null);dPr(self,"responseXML",null);iPr("responseText");
                 }else{
                   const u8=new _U8(fBf),mtD=_St(_eMm||"").split(";")[0].trim().toLowerCase(),_iH=mtD==="text/html";
-                  const docTxt=!hEC(self[MSM],respCt)&&typeof TextDecoder==="function"?new TextDecoder(dDE(u8,_iH)).decode(u8):dTx();
+                  const docTxt=!hEC(self[MSM],respCt)&&_TD?new _TD(dDE(u8,_iH)).decode(u8):dTx();
                   const doc=mDk(docTxt,_eMm,true);
                   if(doc===_TB){
                     pBX(fBf,_iH,mtD,(d)=>{dPr(self,"response",d);dPr(self,"responseXML",d);iPr("responseText");doneL();},()=>{
@@ -2783,9 +2952,9 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
               };
               pump();
             }else if(_isF(resp.arrayBuffer)){
-              nPT(resp.arrayBuffer(),(ab)=>{if(!iCR())return;const u8=new _U8(ab);if(u8.byteLength>0){_vc();if(!emitC(u8,undefined,true))return;}fBd();},_v3);
+              nPT(resp.arrayBuffer(),(ab)=>{if(!iCR())return;const u8=new _U8(ab);if(u8.byteLength>0){_vc();if(!emitC(u8,_U,true))return;}fBd();},_v3);
             }else if(_isF(resp.text)){
-              nPT(resp.text(),(tx)=>{if(!iCR())return;const s=_St(tx),u8=typeof TextEncoder==="function"?new TextEncoder().encode(s):new _U8(0);if(u8.byteLength>0&&!emitC(u8,s))return;fBd();},_v3);
+              nPT(resp.text(),(tx)=>{if(!iCR())return;const s=_St(tx),u8=_TE?new _TE().encode(s):new _U8(0);if(u8.byteLength>0&&!emitC(u8,s))return;fBd();},_v3);
             }else fBd();
           };
           let dRan=false;
@@ -2916,8 +3085,8 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
         }`}
       } catch {}
     };
-    if (document.readyState === "loading") _q3(document, "DOMContentLoaded", runPageBlock, { once: true });
-    else if (_isEmbeddedUnified && _setTimeout) _ra(_setTimeout, window, [runPageBlock, 0]);
+    if (_dc.readyState === "loading") _q3(_dc, "DOMContentLoaded", runPageBlock, { once: true });
+    else if (_isEmbeddedUnified && _sTo) _ra(_sTo, _wn, [runPageBlock, 0]);
     else runPageBlock();
   }
 
@@ -2986,7 +3155,7 @@ if(!base._gPb||(!wc&&!wa&&d0.webglClearUniqueColors===1)){
         try { await getProbePromise(_DC, DM, D_D); } catch {}
       })();
     };
-    if (_setTimeout) _ra(_setTimeout, window, [_vu, 0]);
+    if (_sTo) _ra(_sTo, _wn, [_vu, 0]);
     else _vu();
   }
 })();
@@ -3013,7 +3182,7 @@ function buildPlaygroundHtml({ basePath = "/__veilbreak", mode = "strict", antiC
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>VeilBreak — Live 15-Invariant Browser Integrity Diagnostics</title>
+  <title>VeilBreak — Live 20-Invariant Browser Integrity Diagnostics</title>
   <script src="${safeBase}/gate.js" data-mode="${safeMode}" data-block-page="false"${cdpAttr}${devAttr}></script>
   <style>
     body { background:#0b0f19; color:#e2e8f0; font-family:system-ui,sans-serif; padding:28px; max-width:900px; margin:0 auto; }
@@ -3026,10 +3195,10 @@ function buildPlaygroundHtml({ basePath = "/__veilbreak", mode = "strict", antiC
   </style>
 </head>
 <body>
-  <h1 style="margin-top:0;">VeilBreak — 15-Invariant Multi-Engine Diagnostic Playground</h1>
-  <div class="card" id="summary">Running Stage-1 hardware, cross-realm, and engine-coherence probes...</div>
+  <h1 style="margin-top:0;">VeilBreak — 20-Invariant Multi-Engine Diagnostic Playground</h1>
+  <div class="card" id="summary">Running hardware, cross-realm, and engine-coherence probes...</div>
   <div class="card">
-    <h3 style="margin-top:0;">Stage-2 Interaction Kinematics Test</h3>
+    <h3 style="margin-top:0;">Interaction Kinematics Test</h3>
     <button id="vb-action-btn">Verify Protected Action</button>
     <div id="kin-out" style="margin-top:10px;font-family:monospace;font-size:13px;color:#94a3b8;">Click the button above to test mouse/pointer biomechanics + protected /api fetch.</div>
   </div>
@@ -3072,21 +3241,26 @@ function buildPlaygroundHtml({ basePath = "/__veilbreak", mode = "strict", antiC
       } else {
         const d = res.details || {};
         const checks = [
-          ["1. WebDriver Flag (Main + Fresh Iframe)", "main=" + d.webdriver + " iframe=" + d.freshIframeWebdriver, !(d.webdriver || d.freshIframeWebdriver)],
-          ["2. Automation Global Artifacts (cdc_*, __playwright*, etc.)", String(d.automationGlobalArtifact), !d.automationGlobalArtifact],
-          ["3. CDP Runtime.enable Trap", String(d.cdpRuntimeEnable), !d.cdpRuntimeEnable],
-          ["4. WebDriver Getter Integrity", d.webdriverGetterSpoofed ? "spoofed" : "native", !d.webdriverGetterSpoofed],
-          ["5. Cross-Realm Native Function Integrity", d.nativeFunctionTampered ? "tampered" : "native", !d.nativeFunctionTampered],
-          ["6. Web Worker Cross-Realm Consistency", d.workerRealmContradiction ? "mismatch" : "coherent", !d.workerRealmContradiction],
-          ["7. Canvas2D / OffscreenCanvas Determinism", "uniq=" + d.canvas2dUniqueColors + " oc=" + d.offscreenCanvasUniqueColors + " rep=" + d.canvas2dRepeatDiff, d.canvas2dUniqueColors <= 1 && d.offscreenCanvasUniqueColors <= 1 && d.canvas2dRepeatDiff === 0],
-          ["8. WebGL gl.clear(128/255) Readback", d.webglClearUniqueColors + " unique color(s)", d.webglClearUniqueColors <= 1],
-          ["9. WebGL GPU Hardware Coherence", d.webglHardwareLie ? "lie (" + d.webglRenderer + ")" : (d.webglRenderer || "clean"), !d.webglHardwareLie],
-          ["10. Silent OfflineAudioContext Zero-Invariance", d.silentAudioNonZeroSamples + " non-zero sample(s)", d.silentAudioNonZeroSamples === 0],
-          ["11. Integer-DPR DOMRect Sub-Pixel Physics", "delta=" + d.domRectDelta + "px", !d.domRectSubpixelDrift],
-          ["12. OS Platform vs. Core System Fonts", d.osFontLie ? "missing OS core fonts" : "coherent", !d.osFontLie],
-          ["13. Viewport / Screen Euclidean Geometry", d.viewportGeometryImpossibility ? "impossible" : "valid", !d.viewportGeometryImpossibility],
-          ["14. Permissions & Engine Coherence", d.engineCoherenceLie ? "contradiction" : "coherent", !d.engineCoherenceLie],
-          ["15. Headless Software WebGL", d.softwareWebglHeadless ? "headless software (" + (d.webglRenderer || "software") + ")" : "clean", !d.softwareWebglHeadless],
+          ["WebDriver Flag (Main + Fresh Iframe)", "main=" + d.webdriver + " iframe=" + d.freshIframeWebdriver, !(d.webdriver || d.freshIframeWebdriver)],
+          ["Automation Global Artifacts (cdc_*, __playwright*, etc.)", String(d.automationGlobalArtifact), !d.automationGlobalArtifact],
+          ["CDP Runtime.enable Trap", String(d.cdpRuntimeEnable), !d.cdpRuntimeEnable],
+          ["WebDriver Getter Integrity", d.webdriverGetterSpoofed ? "spoofed" : "native", !d.webdriverGetterSpoofed],
+          ["Cross-Realm Native Function Integrity", d.nativeFunctionTampered ? "tampered" : "native", !d.nativeFunctionTampered],
+          ["Web Worker Cross-Realm Consistency", d.workerRealmContradiction ? "mismatch" : "coherent", !d.workerRealmContradiction],
+          ["Canvas2D / OffscreenCanvas Determinism", "uniq=" + d.canvas2dUniqueColors + " oc=" + d.offscreenCanvasUniqueColors + " rep=" + d.canvas2dRepeatDiff, d.canvas2dUniqueColors <= 1 && d.offscreenCanvasUniqueColors <= 1 && d.canvas2dRepeatDiff === 0],
+          ["WebGL gl.clear(128/255) Readback", d.webglClearUniqueColors + " unique color(s)", d.webglClearUniqueColors <= 1],
+          ["WebGL GPU Hardware Coherence", d.webglHardwareLie ? "lie (" + d.webglRenderer + ")" : (d.webglRenderer || "clean"), !d.webglHardwareLie],
+          ["Silent OfflineAudioContext Zero-Invariance", d.silentAudioNonZeroSamples + " non-zero sample(s)", d.silentAudioNonZeroSamples === 0],
+          ["Integer-DPR DOMRect Sub-Pixel Physics", "delta=" + d.domRectDelta + "px", !d.domRectSubpixelDrift],
+          ["OS Platform vs. Core System Fonts", d.osFontLie ? "missing OS core fonts" : "coherent", !d.osFontLie],
+          ["Viewport / Screen Euclidean Geometry", d.viewportGeometryImpossibility ? "impossible" : "valid", !d.viewportGeometryImpossibility],
+          ["Permissions & Engine Coherence", d.engineCoherenceLie ? "contradiction" : "coherent", !d.engineCoherenceLie],
+          ["Headless Software WebGL", d.softwareWebglHeadless ? "headless software (" + (d.webglRenderer || "software") + ")" : "clean", !d.softwareWebglHeadless],
+          ["Cross-Engine Identity (Blink / Gecko / WebKit / SVG)", d.engineIdentityContradiction ? "contradiction" : "coherent", !d.engineIdentityContradiction],
+          ["Client Hints & userAgentData Coherence", d.uaDataLie ? "contradiction" : "coherent", !d.uaDataLie],
+          ["CSS Media / DPR / Pointer Geometry", d.mediaGeometryContradiction ? "contradiction" : "coherent", !d.mediaGeometryContradiction],
+          ["Stealth Runtime Injection Artifacts", d.runtimeInjectionLeak ? "detected" : "clean", !d.runtimeInjectionLeak],
+          ["Hardware Spec & GPU Vendor Coherence", d.hardwareSpecLie ? "contradiction" : "coherent", !d.hardwareSpecLie],
         ];
         for (const [name, val, ok] of checks) {
           const tr = document.createElement("tr");
