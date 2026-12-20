@@ -51,7 +51,7 @@ jobs:
           npm pack --dry-run --json | node -e '
             const fs = require("node:fs");
             const data = JSON.parse(fs.readFileSync(0, "utf8"));
-            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
+            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md)$/;
             const files = (data[0]?.files || []).map((f) => String(f.path || ""));
             if (files.length === 0) {
               console.error("ERROR: npm pack produced zero files");
@@ -82,7 +82,74 @@ jobs:
         if: matrix.node == '22'
         run: npm install --prefer-offline --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 
-      - name: Run Node.js test suite (with mandatory TypeScript consumer checks on Node 22)
+      - name: Verify Node ESM runtime consumer imports (root + all subpath exports)
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import fs from "node:fs";
+            import * as rootFile from "./src/index.js";
+            import * as rootPkg from "veilbreak";
+            import { SECURITY_PRESETS, VALID_MODES, normalizeMode, resolvePreset } from "veilbreak/presets";
+            import { FLAG, evaluateTelemetry, verifyAttestation, verifyHandshakeProof, sha256Hex } from "veilbreak/probes";
+            import {
+              UPSTREAM_VERIFIED_HEADER,
+              signUpstreamVerifiedHeader,
+              verifyUpstreamVerifiedHeader,
+              createVeilBreakMiddleware,
+              createVeilBreakServer,
+              injectGateIntoHtml,
+            } from "veilbreak/middleware";
+            import { buildBrowserGateScript, buildPlaygroundHtml } from "veilbreak/browser-sdk";
+            import { compileNaturalLanguage } from "veilbreak/nl";
+            import { HARDNESS_PROFILES, createTrialRateLimiter, resolveHardnessProfile } from "veilbreak/rate-limit";
+
+            const pkg = JSON.parse(fs.readFileSync("./package.json", "utf8"));
+            for (const sub of Object.keys(pkg.exports || {})) {
+              if (sub === "./package.json") continue;
+              const spec = sub === "." ? "veilbreak" : `veilbreak/${sub.slice(2)}`;
+              const mod = await import(spec);
+              assert.ok(mod && typeof mod === "object", `${spec} must load as an ESM namespace`);
+            }
+
+            assert.equal(typeof rootFile.createVeilBreakMiddleware, "function");
+            assert.equal(typeof rootPkg.createVeilBreakMiddleware, "function");
+            assert.equal(typeof rootPkg.evaluateTelemetry, "function");
+            assert.equal(typeof rootPkg.compileNaturalLanguage, "function");
+            assert.equal(typeof rootPkg.createTrialRateLimiter, "function");
+            assert.equal(rootPkg.UPSTREAM_VERIFIED_HEADER, "X-VeilBreak-Verified");
+            assert.equal(typeof rootPkg.signUpstreamVerifiedHeader, "function");
+            assert.equal(typeof rootPkg.verifyUpstreamVerifiedHeader, "function");
+            assert.equal(typeof SECURITY_PRESETS, "object");
+            assert.ok(VALID_MODES instanceof Set);
+            assert.equal(typeof normalizeMode, "function");
+            assert.equal(resolvePreset("balanced").mode, "balanced");
+            assert.equal(typeof FLAG, "object");
+            assert.equal(typeof evaluateTelemetry, "function");
+            assert.equal(typeof verifyAttestation, "function");
+            assert.equal(typeof verifyHandshakeProof, "function");
+            assert.equal(typeof sha256Hex, "function");
+            assert.equal(evaluateTelemetry({ webdriver: true }, { mode: "strict" }).blocked, true);
+            assert.equal(UPSTREAM_VERIFIED_HEADER, "X-VeilBreak-Verified");
+            assert.equal(typeof signUpstreamVerifiedHeader, "function");
+            assert.equal(typeof verifyUpstreamVerifiedHeader, "function");
+            const smokeKey = "0123456789abcdef0123456789abcdef";
+            const smokeSig = signUpstreamVerifiedHeader(smokeKey, "GET", "/api/smoke", 1700000000);
+            assert.equal(verifyUpstreamVerifiedHeader(smokeKey, smokeSig, "GET", "/api/smoke", { nowSec: 1700000000 }).ok, true);
+            assert.equal(typeof createVeilBreakMiddleware, "function");
+            assert.equal(typeof createVeilBreakServer, "function");
+            assert.equal(typeof injectGateIntoHtml, "function");
+            assert.equal(typeof buildBrowserGateScript, "function");
+            assert.equal(typeof buildPlaygroundHtml, "function");
+            assert.equal(compileNaturalLanguage("block stealth browsers on http://127.0.0.1:3000").intent, "protect");
+            assert.equal(typeof HARDNESS_PROFILES, "object");
+            assert.equal(typeof resolveHardnessProfile, "function");
+            assert.equal(typeof createTrialRateLimiter, "function");
+            assert.equal(typeof createTrialRateLimiter({ hardness: "standard" }).check, "function");
+            console.log("ESM runtime smoke verified for all", Object.keys(pkg.exports).length - 1, "JS package exports");
+          '
+
+      - name: Run Node.js test suite (with mandatory TypeScript consumer checks & coverage gate on Node 22)
         env:
           CI_REQUIRE_TSC: ${{ matrix.node == '22' && '1' || '' }}
           NODE_VER: ${{ matrix.node }}
@@ -92,7 +159,11 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$CG_ROOT"
           echo $$ | sudo tee "$CG_ROOT/runner/cgroup.procs" >/dev/null
           node -e 'require("./benchmarks/run_live_benchmark.js").assertLinuxContainmentReady()'
-          npm test
+          if [ "$NODE_VER" = "22" ]; then
+            npm run coverage
+          else
+            npm test
+          fi
 
       - name: Verify TypeScript declarations (root + all subpath exports)
         if: matrix.node == '22'
@@ -113,7 +184,14 @@ jobs:
             verifyHandshakeProof,
             sha256Hex,
           } from "veilbreak/probes";
-          import { createVeilBreakMiddleware, createVeilBreakServer } from "veilbreak/middleware";
+          import {
+            UPSTREAM_VERIFIED_HEADER,
+            signUpstreamVerifiedHeader,
+            verifyUpstreamVerifiedHeader,
+            createVeilBreakMiddleware,
+            createVeilBreakServer,
+            type VerifyUpstreamVerifiedResult,
+          } from "veilbreak/middleware";
           import { buildBrowserGateScript, buildPlaygroundHtml, type VeilBreakBrowserApi } from "veilbreak/browser-sdk";
           import { resolvePreset } from "veilbreak/presets";
           const plan: VeilBreakNaturalLanguagePlan = root.compileNaturalLanguage("block stealth browsers on http://[::1]:3000 behind nginx");
@@ -139,7 +217,26 @@ jobs:
             onDetect: null,
             antiCdp: false,
           });
-          const srv = createVeilBreakServer({ target: "http://127.0.0.1:3000" });
+          const verifiedHdrName: "X-VeilBreak-Verified" = UPSTREAM_VERIFIED_HEADER;
+          const rootVerifiedHdrName: "X-VeilBreak-Verified" = root.UPSTREAM_VERIFIED_HEADER;
+          const signedHdr: string = signUpstreamVerifiedHeader("0123456789abcdef0123456789abcdef", "GET", "/api/v1", 1700000000);
+          const verifiedRes: VerifyUpstreamVerifiedResult = verifyUpstreamVerifiedHeader(
+            "0123456789abcdef0123456789abcdef",
+            signedHdr,
+            "GET",
+            "/api/v1",
+            { nowSec: 1700000000, maxSkewSec: 30 }
+          );
+          const rootVerifiedRes: VerifyUpstreamVerifiedResult = root.verifyUpstreamVerifiedHeader(
+            Buffer.alloc(32, 1),
+            root.signUpstreamVerifiedHeader(new Uint8Array(32), "POST", "/api/v1"),
+            "POST",
+            "/api/v1"
+          );
+          const srv = createVeilBreakServer({
+            target: "http://127.0.0.1:3000",
+            upstreamSignKey: "0123456789abcdef0123456789abcdef",
+          });
           const js: string = buildBrowserGateScript({
             defaultMode: "observe",
             antiCdp: false,
@@ -150,6 +247,7 @@ jobs:
           const apiRef: VeilBreakBrowserApi | null = null;
           void plan; void preset; void bit; void cleanRe; void unprot; void hit; void hdrEv;
           void hash; void evFlags; void evPlat; void evCdp; void v; void hsCdp; void mw; void srv; void js; void pg; void apiRef;
+          void verifiedHdrName; void rootVerifiedHdrName; void signedHdr; void verifiedRes; void rootVerifiedRes;
           EOF
           npx tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --types node .ci_typecheck.mts
 
@@ -211,7 +309,7 @@ jobs:
         env:
           CI_REQUIRE_TSC: "1"
         shell: pwsh
-        run: node --test --test-name-pattern="^([1-9]|[1-3][0-9]|4[0-2]|76)\." test/veilbreak.test.js
+        run: node --test test/presets-and-core.test.js test/probes.test.js test/middleware.test.js test/rate-limit.test.js test/nl-and-cli.test.js test/upstream-handoff.test.js test/fuzz-invariants.test.js test/ci-contracts.test.js
 
   macos-check:
     name: macOS (macos-15, Node 22)
@@ -257,4 +355,51 @@ jobs:
       - name: Run core cross-platform VeilBreak tests on macOS
         env:
           CI_REQUIRE_TSC: "1"
-        run: node --test --test-name-pattern='^([1-9]|[1-3][0-9]|4[0-2]|76)\.' test/veilbreak.test.js
+        run: node --test test/presets-and-core.test.js test/probes.test.js test/middleware.test.js test/rate-limit.test.js test/nl-and-cli.test.js test/upstream-handoff.test.js test/fuzz-invariants.test.js test/ci-contracts.test.js
+
+  browser-smoke:
+    name: Real Browser Smoke (Ubuntu Chromium, Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Cache Playwright Chromium headless-shell binary
+        id: pw_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: veilbreak-pw-chromium-shell-${{ runner.os }}-1.66.1
+
+      - name: Install Playwright outside repo ($RUNNER_TEMP/pw)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pw"
+          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --no-package-lock --ignore-scripts playwright@1.66.1
+
+      - name: Install Chromium headless-shell binary on cache miss
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --only-shell chromium
+
+      - name: Install Chromium headless-shell OS dependencies
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install-deps chromium-headless-shell
+
+      - name: Run real headless Chromium smoke test for /__veilbreak/gate.js
+        run: |
+          set -euo pipefail
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node test/browser-smoke.mjs
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "ERROR: browser-smoke polluted working tree" >&2
+            git status --short >&2
+            exit 1
+          fi

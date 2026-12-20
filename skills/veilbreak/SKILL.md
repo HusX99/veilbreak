@@ -63,7 +63,7 @@ When mounting directly in Express (`const { createVeilBreakMiddleware } = requir
 - **Silent human UX**: Never add blocking cursor/tap interstitial modals on page loads or route switches; keep `balanced` mode for public traffic so Safari zoom, Brave Shields, screen readers, and iOS/Android social in-app browsers pass without friction.
 - **Zero production Playwright bypasses**: Never leave dev bypass flags or tokens in production deployments; restrict Playwright UI checks strictly to loopback (`127.0.0.1`) local dev servers.
 - **Explicit proxy trust & isolated bans**: Pass explicit IP/CIDR allowlists to `--trust-proxy` behind reverse proxies, and keep `--ban-file` separate from any `proxysnare` daemon.
-- **Pair for replay defense**: Browser checks run client-side; pair VeilBreak with server-side authentication, rate limiting, and ProxySnare (`proxysnare/unified`) to stop HTTP Repeater replay.
+- **Pair for replay defense**: Browser checks run client-side; pair VeilBreak with server-side authentication, rate limiting, and ProxySnare (`proxysnare/unified`) to stop HTTP Repeater replay. When forwarding to a verifying upstream, pass a >= 32-byte shared HMAC secret via the `VEILBREAK_UPSTREAM_SIGN_KEY` environment variable (avoid passing secrets on the command line) so verified requests carry signed `X-VeilBreak-Verified` (`VB_VERIFIED_V1`) handoff headers and client-forged headers are stripped.
 
 ## Verification
 

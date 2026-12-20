@@ -98,6 +98,18 @@ When a user clicks a control before calling a protected API, VeilBreak checks ba
 | `SEC_CH_UA_GREASE_LIE` | `+2` | Chrome 115+ sent an outdated GREASE brand header |
 | `SEC_CH_UA_VERSION_LIE` | `+4` | `Sec-CH-UA` Chromium/Chrome brand major version disagrees with `User-Agent` by `>= 2` majors |
 
+### Signed upstream handoff (`X-VeilBreak-Verified` / `VB_VERIFIED_V1`)
+
+When `veilbreak protect` (or `createVeilBreakServer`) fronts an upstream service, configure a shared >=32-byte UTF-8 HMAC secret so the backend can cryptographically prove a request passed VeilBreak:
+
+- **Configuration:** Set `VEILBREAK_UPSTREAM_SIGN_KEY` in the environment (strongly recommended over `--upstream-sign-key <secret>` so secrets are not exposed in `ps` / `/proc/*/cmdline` argv listings; `--upstream-sign-key` overrides the environment variable if both are set), or pass `upstreamSignKey` (`string | Buffer | Uint8Array`) to `createVeilBreakServer()`. Keys shorter than 32 UTF-8 bytes fail closed.
+- **Wire format (`VB_VERIFIED_V1`):** Header `X-VeilBreak-Verified` (`UPSTREAM_VERIFIED_HEADER`) carries `v1.<unixSec>.<hmacSha256Hex>`, where the MAC covers `VB_VERIFIED_V1|<unixSec>|<UPPER_METHOD>|<forwardedPathOnly>` (query string excluded; includes any target base path).
+- **Strip & signing invariants:** Any client-supplied `X-VeilBreak-Verified` header (regardless of casing) is stripped unconditionally on every proxied request, even when no signing key is configured. VeilBreak attaches a fresh signature only for verified requests in enforcing modes (`balanced`, `strict`, `paranoid`) — never on unprotected paths, CORS preflights, wildcard HTML/static probes, or `monitor`/`off` modes. Calling `server.close()` zeroizes the internal key buffer.
+- **Exported helpers (`veilbreak` and `veilbreak/middleware`):**
+  - `UPSTREAM_VERIFIED_HEADER` — `"X-VeilBreak-Verified"`
+  - `signUpstreamVerifiedHeader(key, method, urlPath, nowSec?)` — produces `v1.<unixSec>.<macHex>`
+  - `verifyUpstreamVerifiedHeader(key, headerValue, method, urlPath, { nowSec?, maxSkewSec = 30 }?)` — constant-time verification returning `{ ok: true, ts }` or `{ ok: false, reason }` (`MISSING_HEADER`, `MALFORMED_HEADER`, `MAC_MISMATCH`, `TIMESTAMP_EXPIRED`, `TIMESTAMP_FUTURE`).
+
 ## 6. Live 19-browser benchmark (`benchmarks/results.json`)
 
 Measured against a live VeilBreak server in `strict` mode (`2 / 2` clean Linux desktop controls allowed, `15 / 17` automation tools blocked passively at `19.7 ms` median probe time, `17 / 17` blocked with Stage-2 clicks):

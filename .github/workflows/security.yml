@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   trivy-fs:
-    name: Trivy Filesystem Scan & CRITICAL CVE Gate
+    name: Trivy Filesystem Scan & HIGH/CRITICAL CVE Gate
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -46,7 +46,7 @@ jobs:
           sarif_file: "trivy-fs.sarif"
           category: "trivy-fs"
 
-      - name: Enforce CRITICAL gate from single-pass SARIF
+      - name: Enforce HIGH,CRITICAL gate from single-pass SARIF
         shell: bash
         run: |
           set -euo pipefail
@@ -57,8 +57,9 @@ jobs:
               console.error("ERROR: Trivy SARIF report contains no runs (failing closed).");
               process.exit(1);
             }
-            const critMsgRe = /(?:^|\r?\n)Severity:[ \t]*CRITICAL\b/i;
-            const critical = [];
+            const blockedSevs = new Set(["HIGH", "CRITICAL"]);
+            const sevMsgRe = /(?:^|\r?\n)Severity:[ \t]*(HIGH|CRITICAL)\b/i;
+            const findings = [];
             for (const run of sarif.runs) {
               const rules = new Map();
               for (const r of run?.tool?.driver?.rules || []) {
@@ -74,19 +75,25 @@ jobs:
                   ...(Array.isArray(resProps.tags) ? resProps.tags : []),
                 ].map((t) => String(t).toUpperCase());
                 const sevLabel = String(resProps.severity || ruleProps.severity || "").toUpperCase();
-                const score = resProps["security-severity"] ?? ruleProps["security-severity"] ?? "n/a";
-                if (tags.includes("CRITICAL") || sevLabel === "CRITICAL" || critMsgRe.test(msg)) {
+                const msgMatch = msg.match(sevMsgRe);
+                const matchedSev =
+                  tags.find((t) => blockedSevs.has(t)) ||
+                  (blockedSevs.has(sevLabel) ? sevLabel : "") ||
+                  (msgMatch ? msgMatch[1].toUpperCase() : "") ||
+                  (res && res.level === "error" ? "ERROR" : "");
+                if (matchedSev) {
+                  const score = resProps["security-severity"] ?? ruleProps["security-severity"] ?? "n/a";
                   const firstLine = (msg.split(/\r?\n/)[0] || "(no message)").trim();
-                  critical.push(`${rid} (cvss=${score}): ${firstLine}`);
+                  findings.push(`[${matchedSev}] ${rid} (cvss=${score}): ${firstLine}`);
                 }
               }
             }
-            if (critical.length > 0) {
-              console.error("ERROR: Trivy found CRITICAL issue(s):");
-              for (const item of critical) console.error(`  - ${item}`);
+            if (findings.length > 0) {
+              console.error("ERROR: Trivy found HIGH/CRITICAL issue(s):");
+              for (const item of findings) console.error(`  - ${item}`);
               process.exit(1);
             }
-            console.log("Trivy single-pass CRITICAL gate passed (0 CRITICAL findings).");
+            console.log("Trivy single-pass HIGH,CRITICAL gate passed (0 HIGH/CRITICAL findings).");
           '
 
   gitleaks:
@@ -140,12 +147,13 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Verify zero runtime dependencies in package.json
+      - name: Verify zero runtime dependencies & no lockfile/node_modules bloat
         run: |
           set -euo pipefail
           node -e '
+            const fs = require("node:fs");
             const pkg = require("./package.json");
-            const fields = ["dependencies", "optionalDependencies", "peerDependencies"];
+            const fields = ["dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies"];
             for (const field of fields) {
               const entries = Object.keys(pkg[field] || {});
               if (entries.length > 0) {
@@ -153,7 +161,13 @@ jobs:
                 process.exit(1);
               }
             }
-            console.log("Verified zero runtime dependencies in package.json");
+            const forbiddenPaths = ["node_modules", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
+            const present = forbiddenPaths.filter((p) => fs.existsSync(p));
+            if (present.length > 0) {
+              console.error("ERROR: Unexpected dependency/lockfile artifacts in zero-dep repo:", present);
+              process.exit(1);
+            }
+            console.log("Verified zero runtime dependencies and no node_modules/lockfile bloat");
           '
 
       - name: Verify strict npm pack --dry-run allowlist
@@ -163,7 +177,7 @@ jobs:
           npm pack --dry-run --json | node -e '
             const fs = require("node:fs");
             const data = JSON.parse(fs.readFileSync(0, "utf8"));
-            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md|assets\/(?:badges\/)?[A-Za-z0-9._-]+\.svg)$/;
+            const allowRe = /^(?:package\.json|LICENSE|README\.md|src\/[A-Za-z0-9._-]+\.(?:js|d\.ts)|bin\/veilbreak\.js|docs\/[A-Za-z0-9._-]+\.md)$/;
             const files = (data[0]?.files || []).map((f) => String(f.path || ""));
             if (files.length === 0) {
               console.error("ERROR: npm pack produced zero files");
@@ -176,19 +190,3 @@ jobs:
             }
             console.log(`Strict npm tarball allowlist verified (${files.length} files, 0 leaks)`);
           '
-
-      - name: Run npm audit --omit=dev (lockfile-safe for zero-dep repo)
-        run: |
-          set -euo pipefail
-          if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-            npm audit --omit=dev
-          else
-            TMP_AUDIT="$(mktemp -d)"
-            trap 'rm -rf "$TMP_AUDIT"' EXIT
-            cp package.json "$TMP_AUDIT/package.json"
-            (
-              cd "$TMP_AUDIT"
-              npm install --package-lock-only --ignore-scripts --omit=dev --offline >/dev/null
-              npm audit --omit=dev --offline
-            )
-          fi

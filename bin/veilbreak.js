@@ -18,9 +18,9 @@ const {
 
 const pkgVersion = (() => {
   try {
-    return require("../package.json").version || "2.4.0";
+    return require("../package.json").version || "2.5.0";
   } catch {
-    return "2.4.0";
+    return "2.5.0";
   }
 })();
 
@@ -49,6 +49,7 @@ Commands:
                         [--trial-rate-limit] [--hardness relaxed|standard|strict|hardened|fortress]
                         [--max-trials 12] [--lockout-ms 60000] [--ban-schedule 15m,2h,24h,7d]
                         [--ban-file <path>] [--ip-hard-threshold <n>] [--subnet-threshold <n>] [--tarpit-ms <ms>] [--stealth]
+                        [--upstream-sign-key <secret>]
                         [--no-playground] [--no-debug-headers] [--no-inject] [--no-anti-cdp]
   node bin/veilbreak.js gate [--mode strict|paranoid|balanced|monitor|observe|off] [--paths /api]
                         [--base-path /__veilbreak] [--allow-devtools] [--no-anti-cdp] [--sri] [--out <file>]
@@ -57,6 +58,9 @@ Commands:
   node bin/veilbreak.js snippet [--mode strict|paranoid|balanced|monitor|observe|off] [--allow-devtools]
   node bin/veilbreak.js ask|do "<natural language>" [--dry-run] [--json]
   node bin/veilbreak.js explain "<natural language>" [--json]
+
+Environment:
+  VEILBREAK_UPSTREAM_SIGN_KEY  Shared >=32-byte UTF-8 HMAC secret for X-VeilBreak-Verified upstream handoff (fallback when --upstream-sign-key is omitted)
 `);
 }
 
@@ -166,6 +170,7 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
     "--ip-hard-threshold",
     "--subnet-threshold",
     "--tarpit-ms",
+    "--upstream-sign-key",
   ]);
   const boolFlags = new Set([
     "--dry-run",
@@ -279,6 +284,12 @@ function parseFlags(args, { allowPositional = false, allowedFlags = null } = {})
         opts.subnetHardThreshold = parseNonNegIntFlag("--subnet-threshold", val, 1000);
       } else if (a === "--tarpit-ms") {
         opts.tarpitMs = parseNonNegIntFlag("--tarpit-ms", val, 10000);
+      } else if (a === "--upstream-sign-key") {
+        const keyBytes = Buffer.byteLength(val, "utf8");
+        if (keyBytes < 32) {
+          throw new Error(`Invalid --upstream-sign-key: key must be at least 32 UTF-8 bytes (got ${keyBytes})`);
+        }
+        opts.upstreamSignKey = val;
       }
       continue;
     }
@@ -491,6 +502,7 @@ const PROTECT_FLAGS = new Set([
   "--subnet-threshold",
   "--tarpit-ms",
   "--stealth",
+  "--upstream-sign-key",
   "--no-playground",
   "--no-debug-headers",
   "--no-inject",
@@ -650,6 +662,13 @@ async function main() {
             ...(flags.tarpitMs !== undefined ? { tarpitMs: flags.tarpitMs } : {}),
           }
         : undefined;
+    const envUpstreamSignKey = process.env.VEILBREAK_UPSTREAM_SIGN_KEY;
+    const upstreamSignKey =
+      flags.upstreamSignKey !== undefined
+        ? flags.upstreamSignKey
+        : envUpstreamSignKey !== undefined && envUpstreamSignKey !== ""
+          ? envUpstreamSignKey
+          : undefined;
     const shield = createVeilBreakServer({
       ...plan.options,
       basePath: flags.basePath,
@@ -660,6 +679,7 @@ async function main() {
       antiCdp: flags.antiCdp,
       allowDevTools: flags.allowDevTools,
       stealthMode: flags.stealthMode,
+      upstreamSignKey,
       trialRateLimit: trialRateLimitOpt,
       onDetect: (ev) =>
         console.error(
@@ -718,6 +738,13 @@ async function main() {
             ...(f.tarpitMs !== undefined ? { tarpitMs: f.tarpitMs } : {}),
           }
         : undefined;
+    const envUpstreamSignKey = process.env.VEILBREAK_UPSTREAM_SIGN_KEY;
+    const upstreamSignKey =
+      f.upstreamSignKey !== undefined
+        ? f.upstreamSignKey
+        : envUpstreamSignKey !== undefined && envUpstreamSignKey !== ""
+          ? envUpstreamSignKey
+          : undefined;
     const shield = createVeilBreakServer({
       target: f.target,
       mode: f.mode || "strict",
@@ -731,6 +758,7 @@ async function main() {
       antiCdp: f.antiCdp,
       allowDevTools: f.allowDevTools,
       stealthMode: f.stealthMode,
+      upstreamSignKey,
       trialRateLimit: trialRateLimitOpt,
       onDetect: (ev) => {
         console.error(

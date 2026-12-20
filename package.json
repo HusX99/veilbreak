@@ -1,6 +1,6 @@
 {
   "name": "veilbreak",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate — 20 cross-engine invariants, active CDP fingerprinting, interaction kinematics, SRI, adjustable security presets, and middleware",
   "main": "src/index.js",
   "types": "src/index.d.ts",
@@ -39,7 +39,6 @@
     "src/",
     "bin/",
     "docs/",
-    "assets/",
     "LICENSE",
     "README.md"
   ],
@@ -55,7 +54,8 @@
     "url": "https://github.com/HusX99/veilbreak/issues"
   },
   "scripts": {
-    "test": "node --test test/veilbreak.test.js test/fuzz-invariants.test.js test/ci-contracts.test.js",
+    "test": "node --test test/presets-and-core.test.js test/probes.test.js test/middleware.test.js test/rate-limit.test.js test/nl-and-cli.test.js test/browser-sdk.test.js test/browser-sdk-replay.test.js test/browser-sdk-trusted-types.test.js test/browser-sdk-handoff.test.js test/fuzz-invariants.test.js test/ci-contracts.test.js test/upstream-handoff.test.js",
+    "coverage": "node -e \"const [M,m]=process.versions.node.split('.').map(Number);if(M<22||(M===22&&m<8)){console.error('npm run coverage requires Node.js >=22.8.0 (found '+process.version+')');process.exit(1)}\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-lines=88 test/presets-and-core.test.js test/probes.test.js test/middleware.test.js test/rate-limit.test.js test/nl-and-cli.test.js test/browser-sdk.test.js test/browser-sdk-replay.test.js test/browser-sdk-trusted-types.test.js test/browser-sdk-handoff.test.js test/fuzz-invariants.test.js test/ci-contracts.test.js test/upstream-handoff.test.js",
     "demo": "node bin/veilbreak.js demo",
     "bench": "node benchmarks/run_live_benchmark.js",
     "build:release": "node scripts/build-release.js"

@@ -30,7 +30,14 @@ const {
   sha256Hex,
 } = require("./probes.js");
 const { buildBrowserGateScript, buildPlaygroundHtml } = require("./browser-sdk.js");
-const { createVeilBreakMiddleware, createVeilBreakServer, injectGateIntoHtml } = require("./middleware.js");
+const {
+  UPSTREAM_VERIFIED_HEADER,
+  signUpstreamVerifiedHeader,
+  verifyUpstreamVerifiedHeader,
+  createVeilBreakMiddleware,
+  createVeilBreakServer,
+  injectGateIntoHtml,
+} = require("./middleware.js");
 const { compileNaturalLanguage } = require("./nl.js");
 const {
   DEFAULT_LOCKOUT_SCHEDULE_MS,
@@ -75,6 +82,9 @@ module.exports = {
   verifyHandshakeProof,
   buildBrowserGateScript,
   buildPlaygroundHtml,
+  UPSTREAM_VERIFIED_HEADER,
+  signUpstreamVerifiedHeader,
+  verifyUpstreamVerifiedHeader,
   createVeilBreakMiddleware,
   createVeilBreakServer,
   injectGateIntoHtml,

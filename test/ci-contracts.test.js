@@ -186,6 +186,59 @@ test("ci.yml avoids tag trigger storms and runs strict TypeScript on Linux Node 
   assert.match(ci, /--prefer-offline/);
   const tscMatches = ci.match(/CI_REQUIRE_TSC:/g) || [];
   assert.equal(tscMatches.length, 3, "Expected CI_REQUIRE_TSC on Linux Node 22, Windows, and macOS");
+
+  for (const jobName of ["windows-check", "macos-check"]) {
+    const osJob = extractJob(ci, jobName);
+    for (const tf of ["test/upstream-handoff.test.js", "test/fuzz-invariants.test.js", "test/ci-contracts.test.js"]) {
+      assert.ok(osJob.includes(tf), `${jobName} must run ${tf}`);
+    }
+  }
+
+  const testJob = extractJob(ci, "test");
+  for (const sym of ["UPSTREAM_VERIFIED_HEADER", "signUpstreamVerifiedHeader", "verifyUpstreamVerifiedHeader", "upstreamSignKey"]) {
+    assert.ok(testJob.includes(sym), `ci.yml test job must cover ${sym}`);
+  }
+});
+
+test("ci.yml runs real headless Chromium smoke job in $RUNNER_TEMP/pw without npm tarball or dependency leaks", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const job = extractJob(ci, "browser-smoke");
+  assert.match(job, /^\s+runs-on:\s*ubuntu-latest\b/m);
+  assert.match(job, /^\s+timeout-minutes:\s*\d+/m);
+
+  const checkoutSteps = extractStepsUsing(job, "actions/checkout@");
+  assert.equal(checkoutSteps.length, 1, "browser-smoke must checkout repo with SHA-pinned actions/checkout");
+  assert.match(checkoutSteps[0], /persist-credentials:\s*false/);
+
+  const nodeSteps = extractStepsUsing(job, "actions/setup-node@");
+  assert.equal(nodeSteps.length, 1, "browser-smoke must setup Node via SHA-pinned actions/setup-node");
+
+  const cacheSteps = extractStepsUsing(job, "actions/cache@");
+  assert.equal(cacheSteps.length, 1, "browser-smoke must cache Playwright binaries via SHA-pinned actions/cache");
+  assert.match(job, /^\s+id:\s*pw_cache\b/m, "browser-smoke cache step must declare id: pw_cache");
+
+  assert.match(job, /--prefix\s+"\$RUNNER_TEMP\/pw"/, "Playwright must install outside the repo in $RUNNER_TEMP/pw");
+  assert.match(job, /--ignore-scripts/, "Playwright npm install must pass --ignore-scripts");
+  assert.match(job, /playwright@[0-9]+\.[0-9]+\.[0-9]+/, "Playwright version in CI must be pinned");
+  assert.match(job, /steps\.pw_cache\.outputs\.cache-hit\s*!=\s*'true'/, "browser-smoke must skip Chromium download on cache hit");
+  assert.match(job, /playwright"\s+install\s+--only-shell\s+chromium/);
+  assert.match(job, /playwright"\s+install-deps\s+chromium-headless-shell/);
+  assert.match(job, /NODE_PATH="\$RUNNER_TEMP\/pw\/node_modules"\s+node\s+test\/browser-smoke\.mjs/);
+
+  const smokePath = path.join(ROOT, "test", "browser-smoke.mjs");
+  assert.ok(fs.existsSync(smokePath), "test/browser-smoke.mjs must exist");
+  const smokeSrc = read("test/browser-smoke.mjs");
+  assert.match(smokeSrc, /\bHARD_TIMEOUT_MS\s*=\s*60_000\b/, "browser-smoke.mjs must enforce a 60s hard watchdog");
+  assert.match(smokeSrc, /\.kill\("SIGKILL"\)/, "browser-smoke.mjs watchdog must SIGKILL hung demo server");
+
+  const pkg = JSON.parse(read("package.json"));
+  assert.ok(
+    !pkg.files.some((f) => String(f).replace(/\/+$/, "") === "test"),
+    "test/ must remain excluded from npm tarball files allowlist"
+  );
+  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+    assert.equal(Object.keys(pkg[field] || {}).length, 0, `package.json must keep zero ${field}`);
+  }
 });
 
 test("release.yml gates publish-oci on release, keeps ignore-unfixed:false on both ordered Trivy scans, and shares Trivy cache", () => {
@@ -282,4 +335,118 @@ test("Agent Skill conforms to agentskills.io, matches live CLI flags, and README
   assert.ok(readme.includes("npx skills add HusX99/veilbreak"));
   assert.ok(readme.includes("https://skills.sh/husx99/veilbreak/veilbreak"));
   assert.ok(readme.includes("(skills/veilbreak/SKILL.md)"));
+});
+
+test("npm tarball excludes assets/, CI allowlists reject assets/, and README uses absolute GitHub raw asset URLs", () => {
+  const pkg = JSON.parse(read("package.json"));
+  assert.ok(
+    !pkg.files.some((f) => String(f).replace(/\/+$/, "") === "assets"),
+    "assets/ must remain excluded from npm tarball files allowlist"
+  );
+
+  const allowlistFiles = [
+    { rel: ".github/workflows/ci.yml", expectedCount: 1 },
+    { rel: ".github/workflows/security.yml", expectedCount: 1 },
+    { rel: ".github/workflows/release.yml", expectedCount: 2 },
+    { rel: ".circleci/config.yml", expectedCount: 1 },
+  ];
+  const forbiddenTarballPaths = [
+    "assets/veilbreak-hero-dark.svg",
+    "assets/veilbreak-arch-light.svg",
+    "package/assets/veilbreak-hero-dark.svg",
+    "test/veilbreak.test.js",
+    "skills/veilbreak/SKILL.md",
+    ".env",
+  ];
+  const permittedTarballPaths = [
+    "package.json",
+    "README.md",
+    "LICENSE",
+    "bin/veilbreak.js",
+    "src/index.js",
+    "src/middleware.d.ts",
+    "docs/PACKAGING.md",
+  ];
+  for (const { rel, expectedCount } of allowlistFiles) {
+    const matches = [...read(rel).matchAll(/const allowRe = \/([^\n]+)\/([gimsuy]*);/g)];
+    assert.equal(matches.length, expectedCount, `${rel} must define ${expectedCount} allowRe tarball regex(es)`);
+    for (const m of matches) {
+      const re = new RegExp(m[1], m[2]);
+      for (const bad of forbiddenTarballPaths) {
+        assert.equal(re.test(bad), false, `${rel} allowRe must reject forbidden tarball entry ${bad}: ${m[0]}`);
+      }
+      for (const good of permittedTarballPaths) {
+        assert.equal(re.test(good), true, `${rel} allowRe must accept permitted tarball entry ${good}: ${m[0]}`);
+      }
+    }
+  }
+
+  const readme = read("README.md");
+  assert.doesNotMatch(readme, /\b(?:src|srcset)=["'](?:\.\/)?assets\//, "README.md must not use relative assets/ image URLs");
+  for (const asset of [
+    "veilbreak-hero-dark.svg",
+    "veilbreak-hero-light.svg",
+    "veilbreak-arch-dark.svg",
+    "veilbreak-arch-light.svg",
+  ]) {
+    assert.ok(
+      readme.includes(`https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/${asset}`),
+      `README.md must reference absolute raw GitHub URL for ${asset}`
+    );
+  }
+});
+
+test("security.yml enforces single-pass Trivy HIGH,CRITICAL SARIF gate and zero-dep supply-chain assertion without npm audit", () => {
+  const sec = read(".github/workflows/security.yml");
+  const trivyJob = extractJob(sec, "trivy-fs");
+  const trivySteps = extractStepsUsing(trivyJob, "aquasecurity/trivy-action@");
+  assert.equal(trivySteps.length, 1, "trivy-fs must keep single-pass Trivy scan");
+  assert.match(trivySteps[0], /format:\s*"sarif"/);
+  assert.match(trivySteps[0], /ignore-unfixed:\s*true/);
+  assert.match(trivyJob, /new Set\(\["HIGH",\s*"CRITICAL"\]\)/, "Trivy SARIF gate must enforce both HIGH and CRITICAL");
+  assert.match(trivyJob, /Severity:\[ \\t\]\*\(HIGH\|CRITICAL\)\\b/i, "Trivy SARIF gate must match HIGH and CRITICAL message severities");
+  assert.match(trivyJob, /!Array\.isArray\(sarif\.runs\) \|\| sarif\.runs\.length === 0/, "Trivy SARIF gate must fail closed on empty runs");
+  assert.match(trivyJob, /res\.level === "error"/, "Trivy SARIF gate must include res.level === \"error\" fallback");
+
+  const supplyJob = extractJob(sec, "node-supply-chain");
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+    assert.ok(supplyJob.includes(`"${field}"`), `node-supply-chain must check ${field}`);
+  }
+  for (const artifact of ["node_modules", "package-lock.json", "npm-shrinkwrap.json"]) {
+    assert.ok(supplyJob.includes(`"${artifact}"`), `node-supply-chain must reject ${artifact} bloat`);
+  }
+  assert.doesNotMatch(supplyJob, /\bnpm audit\b|--package-lock-only/, "node-supply-chain must not run redundant temp-lockfile npm audit");
+});
+
+test("package.json and ci.yml enforce Node ESM consumer smoke for all exports and built-in coverage threshold", () => {
+  const pkg = JSON.parse(read("package.json"));
+  const covScript = String(pkg.scripts?.coverage || "");
+  assert.match(covScript, /\bnode --test --experimental-test-coverage\b/);
+  assert.match(covScript, /--test-coverage-include="src\/\*\*\/\*\.js"/, "coverage script must scope coverage to src/**/*.js");
+  const linesMatch = covScript.match(/--test-coverage-lines=(\d+)\b/);
+  assert.ok(linesMatch, "coverage script must enforce --test-coverage-lines=<floor>");
+  const threshold = Number(linesMatch[1]);
+  assert.ok(threshold >= 80 && threshold <= 95, `Coverage line threshold ${threshold} must be realistic (80..95)`);
+  const testScript = String(pkg.scripts?.test || "");
+  const testFiles = fs
+    .readdirSync(path.join(ROOT, "test"))
+    .filter((f) => f.endsWith(".test.js"))
+    .sort()
+    .map((f) => `test/${f}`);
+  assert.ok(testFiles.length >= 9, `Expected modular test files under test/, found ${testFiles.length}`);
+  for (const tf of testFiles) {
+    assert.ok(testScript.includes(tf), `test script must include ${tf}`);
+    assert.ok(covScript.includes(tf), `coverage script must include ${tf}`);
+  }
+
+  const ci = read(".github/workflows/ci.yml");
+  const testJob = extractJob(ci, "test");
+  assert.match(testJob, /\bnpm run coverage\b/, "ci.yml Node 22 test job must enforce npm run coverage");
+  assert.match(testJob, /node --input-type=module\b/, "ci.yml must run Node ESM consumer smoke test");
+  assert.ok(testJob.includes('from "./src/index.js"'), "ESM smoke must import ./src/index.js");
+  for (const sub of Object.keys(pkg.exports || {})) {
+    if (sub === "./package.json") continue;
+    const spec = sub === "." ? "veilbreak" : `veilbreak/${sub.slice(2)}`;
+    assert.ok(testJob.includes(`from "${spec}"`), `ESM smoke must import subpath export '${spec}'`);
+  }
 });

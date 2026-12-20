@@ -1,9 +1,9 @@
 <div id="top" align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/veilbreak-hero-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/veilbreak-hero-light.svg" />
-  <img src="assets/veilbreak-hero-light.svg" alt="VeilBreak" width="260" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-hero-light.svg" />
+  <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-hero-light.svg" alt="VeilBreak" width="260" />
 </picture>
 
 <h1>VeilBreak</h1>
@@ -75,6 +75,29 @@ app.use(createVeilBreakMiddleware({
 <veil-break mode="balanced"><my-pricing-widget></my-pricing-widget></veil-break>
 ```
 
+### Upstream verification (`X-VeilBreak-Verified`)
+
+When `protect` proxies to a backend app, set a shared >=32-byte UTF-8 HMAC secret via `VEILBREAK_UPSTREAM_SIGN_KEY` (prefer the environment variable over `--upstream-sign-key` so secrets never appear in process `argv` listings) or `createVeilBreakServer({ upstreamSignKey })`. VeilBreak unconditionally strips client-supplied `X-VeilBreak-Verified` headers on every proxied request and signs only verified requests in enforcing modes (`balanced`, `strict`, `paranoid`) using `VB_VERIFIED_V1`:
+
+```bash
+VEILBREAK_UPSTREAM_SIGN_KEY="$(openssl rand -hex 32)" \
+  node bin/veilbreak.js protect --target http://127.0.0.1:3000 --port 8080 --mode strict
+```
+
+Verify the signed handoff header on your upstream server with `UPSTREAM_VERIFIED_HEADER`, `signUpstreamVerifiedHeader`, and `verifyUpstreamVerifiedHeader` (exported from `veilbreak` and `veilbreak/middleware`):
+
+```js
+const { UPSTREAM_VERIFIED_HEADER, verifyUpstreamVerifiedHeader } = require("veilbreak");
+
+const check = verifyUpstreamVerifiedHeader(
+  process.env.VEILBREAK_UPSTREAM_SIGN_KEY,
+  req.headers[UPSTREAM_VERIFIED_HEADER.toLowerCase()],
+  req.method,
+  req.url
+);
+if (!check.ok) return res.status(403).end();
+```
+
 ## How it works
 
 ```mermaid
@@ -125,9 +148,9 @@ flowchart LR
   <br />
   <p align="center">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/veilbreak-arch-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="assets/veilbreak-arch-light.svg" />
-      <img src="assets/veilbreak-arch-light.svg" alt="VeilBreak Architecture" width="100%" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" />
+      <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" alt="VeilBreak Architecture" width="100%" />
     </picture>
   </p>
 

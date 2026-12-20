@@ -56,6 +56,7 @@ export interface VeilBreakServerOptions extends VeilBreakMiddlewareOptions {
   sriOnPublicCache?: boolean;
   maxHtmlBytes?: number;
   upstreamTimeoutMs?: number;
+  upstreamSignKey?: Buffer | Uint8Array | string | null;
 }
 
 export interface VeilBreakMiddleware {
@@ -90,6 +91,32 @@ export interface VeilBreakServer {
   close(): Promise<void>;
 }
 
+export const UPSTREAM_VERIFIED_HEADER: "X-VeilBreak-Verified";
+
+export interface VerifyUpstreamVerifiedOptions {
+  nowSec?: number;
+  maxSkewSec?: number;
+}
+
+export interface VerifyUpstreamVerifiedResult {
+  ok: boolean;
+  reason?: string;
+  ts?: number;
+}
+
+export function signUpstreamVerifiedHeader(
+  key: Buffer | Uint8Array | string,
+  method?: string,
+  urlPath?: string,
+  nowSec?: number
+): string;
+export function verifyUpstreamVerifiedHeader(
+  key: Buffer | Uint8Array | string,
+  headerValue: string | string[] | null | undefined,
+  method?: string,
+  urlPath?: string,
+  options?: VerifyUpstreamVerifiedOptions
+): VerifyUpstreamVerifiedResult;
 export function createVeilBreakMiddleware(options?: VeilBreakMiddlewareOptions): VeilBreakMiddleware;
 export function createVeilBreakServer(options?: VeilBreakServerOptions): VeilBreakServer;
 export function injectGateIntoHtml(

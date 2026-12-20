@@ -3,6 +3,21 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.5.0] - 2026-12-20
+
+### Added
+- **Cryptographic Upstream Handoff (`VB_VERIFIED_V1` / `X-VeilBreak-Verified`):** Added `UPSTREAM_VERIFIED_HEADER`, `signUpstreamVerifiedHeader`, and `verifyUpstreamVerifiedHeader` (`src/middleware.js`, `src/index.js`, and `.d.ts` declarations) plus `upstreamSignKey` / `--upstream-sign-key` / `VEILBREAK_UPSTREAM_SIGN_KEY` (`>= 32` UTF-8 bytes) on `veilbreak protect`, unconditionally stripping client-supplied `x-veilbreak-verified` headers (inside `stripHopByHop`), signing only verified enforcing requests, and zeroizing key buffers on `close()`.
+- **Real Headless Browser CI Smoke Test (`test/browser-smoke.mjs`):** Added a dedicated Chromium smoke job in `.github/workflows/ci.yml` verifying `/__veilbreak/gate.js` loads and executes cleanly with zero unexpected console/page/CSP errors and blocks automated Playwright (`403 VEILBREAK_DENIED`).
+- **Node ESM Runtime & Scoped Coverage Gates:** Added runtime `node --input-type=module` verification across root and all 6 subpath exports plus scoped `src/**/*.js` built-in coverage enforcement (`npm run coverage`, `>= 88%` lines).
+
+### Changed
+- **79% Smaller npm Tarball:** Excluded `assets/` from `package.json` `"files"` (switching `README.md` hero/architecture URLs to absolute GitHub raw links) and tightened tarball allowlists across CI, Security, Release, and CircleCI workflows.
+- **Parallel Modular Test Suite:** Split the 22.8k-line `test/veilbreak.test.js` monolith into `test/helpers.js` + 9 domain-focused parallel test files (`~2.8x` faster `npm test` and `npm run coverage`), hardened flaky fixed-timeout waits, and expanded Windows/macOS CI test coverage.
+- **Hardened Supply-Chain CI (`.github/workflows/security.yml`):** Upgraded single-pass Trivy SARIF gating to `HIGH,CRITICAL` (with `level === "error"` fallback) and replaced temp-lockfile `npm audit` with strict zero-dependency/no-lockfile assertions.
+
+### Fixed
+- **Monotonic PoW Escalation (`src/rate-limit.js`):** Fixed `effLevel = Math.max(uaStrikes, uaTier, ipTier)` so a soft UA strike cannot lower `extraPowBits` below a higher `ipTier`.
+
 ## [2.4.0] - 2026-12-15
 
 ### Added

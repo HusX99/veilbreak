@@ -39,6 +39,105 @@ const HOP_BY_HOP_HEADERS = new Set([
   "upgrade",
 ]);
 
+const UPSTREAM_VERIFIED_HEADER = "X-VeilBreak-Verified";
+const UPSTREAM_VERIFIED_HEADER_LOWER = "x-veilbreak-verified";
+const UPSTREAM_VERIFIED_PREFIX = "VB_VERIFIED_V1";
+const MIN_UPSTREAM_SIGN_KEY_BYTES = 32;
+const UPSTREAM_VERIFIED_VALUE_RE = /^v1\.(0|[1-9]\d{0,15})\.([0-9a-f]{64})$/;
+
+function normalizeUpstreamSignKey(key) {
+  let keyBuf;
+  if (Buffer.isBuffer(key)) {
+    keyBuf = key;
+  } else if (key instanceof Uint8Array) {
+    keyBuf = Buffer.from(key.buffer, key.byteOffset, key.byteLength);
+  } else if (typeof key === "string") {
+    keyBuf = Buffer.from(key, "utf8");
+  } else {
+    throw new Error(
+      `Invalid VeilBreak option 'upstreamSignKey': expected a UTF-8 string or Buffer of at least ${MIN_UPSTREAM_SIGN_KEY_BYTES} bytes`
+    );
+  }
+  if (keyBuf.length < MIN_UPSTREAM_SIGN_KEY_BYTES) {
+    throw new Error(
+      `Invalid VeilBreak option 'upstreamSignKey': key must be at least ${MIN_UPSTREAM_SIGN_KEY_BYTES} UTF-8 bytes (got ${keyBuf.length})`
+    );
+  }
+  return keyBuf;
+}
+
+function normalizeUpstreamMethod(method) {
+  const s = typeof method === "string" ? method.trim() : "";
+  return (s || "GET").toUpperCase();
+}
+
+function extractUpstreamPathOnly(urlPath) {
+  const raw = typeof urlPath === "string" ? urlPath : "";
+  const qIdx = raw.indexOf("?");
+  const pathOnly = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  return pathOnly || "/";
+}
+
+function resolveUpstreamNowSec(nowSec) {
+  if (nowSec === undefined || nowSec === null) {
+    return Math.floor(Date.now() / 1000);
+  }
+  if (typeof nowSec !== "number" || !Number.isFinite(nowSec) || nowSec < 0) {
+    throw new Error("Invalid nowSec: expected a finite non-negative Unix timestamp in seconds");
+  }
+  const ts = Math.floor(nowSec);
+  if (!Number.isSafeInteger(ts)) {
+    throw new Error("Invalid nowSec: timestamp exceeds safe integer range");
+  }
+  return ts;
+}
+
+function signUpstreamVerifiedHeader(key, method, urlPath, nowSec) {
+  const keyBuf = normalizeUpstreamSignKey(key);
+  const ts = resolveUpstreamNowSec(nowSec);
+  const methodUpper = normalizeUpstreamMethod(method);
+  const pathOnly = extractUpstreamPathOnly(urlPath);
+  const msg = `${UPSTREAM_VERIFIED_PREFIX}|${ts}|${methodUpper}|${pathOnly}`;
+  const macHex = crypto.createHmac("sha256", keyBuf).update(msg, "utf8").digest("hex");
+  return `v1.${ts}.${macHex}`;
+}
+
+function verifyUpstreamVerifiedHeader(key, headerValue, method, urlPath, options = {}) {
+  const keyBuf = normalizeUpstreamSignKey(key);
+  const opts = options && typeof options === "object" ? options : {};
+  const now = resolveUpstreamNowSec(opts.nowSec);
+  const maxSkewSec = opts.maxSkewSec === undefined || opts.maxSkewSec === null ? 30 : opts.maxSkewSec;
+  if (typeof maxSkewSec !== "number" || !Number.isFinite(maxSkewSec) || maxSkewSec < 0) {
+    throw new Error("Invalid maxSkewSec: expected a finite non-negative number of seconds");
+  }
+  if (headerValue === undefined || headerValue === null || headerValue === "") {
+    return { ok: false, reason: "MISSING_HEADER" };
+  }
+  if (typeof headerValue !== "string") {
+    return { ok: false, reason: "MALFORMED_HEADER" };
+  }
+  const m = UPSTREAM_VERIFIED_VALUE_RE.exec(headerValue);
+  if (!m) {
+    return { ok: false, reason: "MALFORMED_HEADER" };
+  }
+  const ts = Number(m[1]);
+  if (!Number.isSafeInteger(ts) || ts < 0) {
+    return { ok: false, reason: "MALFORMED_HEADER" };
+  }
+  const methodUpper = normalizeUpstreamMethod(method);
+  const pathOnly = extractUpstreamPathOnly(urlPath);
+  const msg = `${UPSTREAM_VERIFIED_PREFIX}|${ts}|${methodUpper}|${pathOnly}`;
+  const expectedMac = crypto.createHmac("sha256", keyBuf).update(msg, "utf8").digest();
+  const providedMac = Buffer.from(m[2], "hex");
+  if (providedMac.length !== expectedMac.length || !crypto.timingSafeEqual(providedMac, expectedMac)) {
+    return { ok: false, reason: "MAC_MISMATCH" };
+  }
+  if (Math.abs(now - ts) > maxSkewSec) {
+    return { ok: false, reason: now > ts ? "TIMESTAMP_EXPIRED" : "TIMESTAMP_FUTURE", ts };
+  }
+  return { ok: true, ts };
+}
+
 const PROTECTED_FROM_CONN_STRIP = new Set([
   "host",
   "authorization",
@@ -70,6 +169,7 @@ function stripHopByHop(headers, { isRequest = false } = {}) {
     if (!Object.prototype.hasOwnProperty.call(headers, k)) continue;
     const kl = k.toLowerCase();
     if (HOP_BY_HOP_HEADERS.has(kl) || (connTokens && connTokens.has(kl))) continue;
+    if (isRequest && kl === UPSTREAM_VERIFIED_HEADER_LOWER) continue;
     out[k] = headers[k];
   }
   return out;
@@ -2012,8 +2112,14 @@ function createVeilBreakServer(options = {}) {
   if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
     throw new Error(`Unsupported target protocol '${targetUrl.protocol}': expected http: or https:`);
   }
+  let upstreamSignKeyBuf =
+    options.upstreamSignKey !== undefined && options.upstreamSignKey !== null
+      ? Buffer.from(normalizeUpstreamSignKey(options.upstreamSignKey))
+      : null;
+  let upstreamSignKeyDisposed = false;
   const basePath = String(options.basePath || "/__veilbreak").replace(/\/+$/, "") || "/__veilbreak";
   const mode = normalizeMode(options.mode ?? "strict");
+  const isEnforcingMode = mode === "strict" || mode === "balanced" || mode === "paranoid";
   const injectGate = options.injectGate !== false;
   const maxHtmlBytes = Number.isFinite(options.maxHtmlBytes) && options.maxHtmlBytes > 0 ? options.maxHtmlBytes : 5 * 1024 * 1024;
   const upstreamTimeoutMs = Number.isFinite(options.upstreamTimeoutMs) && options.upstreamTimeoutMs > 0 ? options.upstreamTimeoutMs : 30_000;
@@ -2180,6 +2286,21 @@ function createVeilBreakServer(options = {}) {
         if (htmlBootstrapProbe || staticAssetProbe) {
           delete fwdHeaders["if-modified-since"];
           delete fwdHeaders["if-none-match"];
+        }
+        if (
+          upstreamSignKeyBuf &&
+          isEnforcingMode &&
+          !htmlBootstrapProbe &&
+          !staticAssetProbe &&
+          req.veilBreak &&
+          req.veilBreak.ok === true &&
+          req.veilBreak.blocked === false
+        ) {
+          fwdHeaders[UPSTREAM_VERIFIED_HEADER] = signUpstreamVerifiedHeader(
+            upstreamSignKeyBuf,
+            req.method,
+            fwdPath
+          );
         }
 
         let responded = false;
@@ -2461,6 +2582,11 @@ function createVeilBreakServer(options = {}) {
     mode,
     rateLimiter: middleware.rateLimiter,
     listen(port = 8080, host = "127.0.0.1") {
+      if (upstreamSignKeyDisposed) {
+        return Promise.reject(
+          new Error("Cannot reopen VeilBreak server after close(): upstream signing key was zeroized; create a new server instance instead")
+        );
+      }
       const rawHost = String(host || "127.0.0.1").trim() || "127.0.0.1";
       const listenHost =
         rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
@@ -2482,11 +2608,26 @@ function createVeilBreakServer(options = {}) {
       }
       return new Promise((resolve) => {
         if (typeof server.closeIdleConnections === "function") server.closeIdleConnections();
-        server.close(() => resolve());
+        server.close(() => {
+          if (upstreamSignKeyBuf) {
+            upstreamSignKeyBuf.fill(0);
+            upstreamSignKeyBuf = null;
+            upstreamSignKeyDisposed = true;
+          }
+          resolve();
+        });
         if (typeof server.closeAllConnections === "function") server.closeAllConnections();
       });
     },
   };
 }
 
-module.exports = { createVeilBreakMiddleware, createVeilBreakServer, injectGateIntoHtml, normalizePathname };
+module.exports = {
+  UPSTREAM_VERIFIED_HEADER,
+  signUpstreamVerifiedHeader,
+  verifyUpstreamVerifiedHeader,
+  createVeilBreakMiddleware,
+  createVeilBreakServer,
+  injectGateIntoHtml,
+  normalizePathname,
+};

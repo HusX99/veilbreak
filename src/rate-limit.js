@@ -678,22 +678,20 @@ function createTrialRateLimiter(options = {}) {
     const ipTrialAlive = Boolean(iRec && (iRec.trialExp ?? iRec.exp) > now);
     const ipTrials = ipTrialAlive ? iRec.trials : 0;
     const ipTier = iRec && iRec.exp > now ? iRec.tier : 0;
-    const effUaLevel = Math.max(uaStrikes, uaTier);
+    const effLevel = Math.max(uaStrikes, uaTier, ipTier);
     const extraPowBits =
-      effUaLevel > 0
-        ? effUaLevel * powStepBits
-        : ipTier > 0
-          ? ipTier * powStepBits
-          : ipTrials >= 3
-            ? powStepBits
-            : 0;
+      effLevel > 0
+        ? effLevel * powStepBits
+        : ipTrials >= 3
+          ? powStepBits
+          : 0;
 
     return {
       allowed: true,
       blocked: false,
       scope: "none",
       retryAfterMs: 0,
-      tier: Math.max(uRec && uRec.exp > now ? uRec.tier : 0, ipTier),
+      tier: Math.max(uaTier, ipTier),
       reason: "",
       uaStrikes,
       ipStrikes: ipTrials,
