@@ -13,3 +13,14 @@ regexes = [
   '''^pass42-handoff-px-secret-32bytes$''',
   '''^pass43-mw-handoff-secret-32bytes$''',
 ]
+
+[[allowlists]]
+description = "Synthetic ascending-hex 32-byte test vector in CI ESM/TS smoke steps"
+condition = "AND"
+paths = [
+  '''^\.github/workflows/ci\.yml$''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^0123456789abcdef0123456789abcdef$''',
+]
