@@ -3,6 +3,12 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.5.1] - 2026-12-20
+
+### Changed
+- **Streamlined CI & Distribution Packaging:** Removed redundant duplicate CI (`.circleci/config.yml`), native Linux distro packaging (`packaging/nfpm.yaml`, `.deb`/`.rpm`/`.apk` build and `verify-packages` smoke matrix), and `flake.nix`, focusing distribution on npm/npx (OIDC `--provenance`), multi-arch GHCR OCI images (dual-arch Trivy + SLSA), GitHub Releases standalone bundles (CycloneDX SBOM + `SHA256SUMS.txt` + keyless Cosign + SLSA), and auto-synced Homebrew, Scoop, and Arch AUR packages.
+- **Direct Lockstep Parity Checks in CI & Release:** Replaced `packaging/nfpm.yaml` parity checks in `.github/workflows/ci.yml` and `.github/workflows/release.yml` with lockstep version verification across `package.json`, `Dockerfile`, `assets/badges/version.svg`, `bin/veilbreak.js`, `src/browser-sdk.js`, and `CHANGELOG.md`, with matching contract assertions in `test/ci-contracts.test.js`.
+
 ## [2.5.0] - 2026-12-20
 
 ### Added

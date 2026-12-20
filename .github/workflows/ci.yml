@@ -31,7 +31,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Verify zero-dependency CLI, gate emitter, standalone release bundle & nfpm version parity
+      - name: Verify zero-dependency CLI, gate emitter, standalone release bundle & version parity
         run: |
           set -euo pipefail
           node bin/veilbreak.js --help >/dev/null
@@ -42,7 +42,11 @@ jobs:
           ./dist/veilbreak-cli.cjs explain "do not disable protection on http://[::1]:3000/v2" --json >/dev/null
           (cd dist && sha256sum -c SHA256SUMS.txt)
           PKG_VER="$(node -p 'require("./package.json").version')"
-          grep -Eq "^version:[[:space:]]*\"?${PKG_VER}\"?$" packaging/nfpm.yaml
+          grep -Fq "ARG VERSION=\"${PKG_VER}\"" Dockerfile
+          grep -Fq "${PKG_VER}" assets/badges/version.svg
+          grep -Fq "\"${PKG_VER}\"" bin/veilbreak.js
+          grep -Fq "\"${PKG_VER}\"" src/browser-sdk.js
+          grep -Fq "## [${PKG_VER}] - " CHANGELOG.md
 
       - name: Verify strict npm tarball allowlist (even when dist/ exists on disk)
         if: matrix.node == '22'

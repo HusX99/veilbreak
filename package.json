@@ -1,6 +1,6 @@
 {
   "name": "veilbreak",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate — 20 cross-engine invariants, active CDP fingerprinting, interaction kinematics, SRI, adjustable security presets, and middleware",
   "main": "src/index.js",
   "types": "src/index.d.ts",

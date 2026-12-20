@@ -43,25 +43,15 @@
       "groupSlug": "github-actions"
     },
     {
-      "description": "Group Docker base and multi-distro CI test images into a single weekly PR",
+      "description": "Group Docker base image updates into a single weekly PR",
       "matchDatasources": [
         "docker"
       ],
       "matchPackageNames": [
-        "debian",
-        "alpine",
-        "fedora",
-        "rockylinux",
-        "ubuntu",
         "node",
-        "library/debian",
-        "library/alpine",
-        "library/fedora",
-        "library/rockylinux",
-        "library/ubuntu",
         "library/node"
       ],
-      "groupName": "Docker images (Linux distros & Node)",
+      "groupName": "Docker base image (Node)",
       "groupSlug": "docker-images"
     }
   ]

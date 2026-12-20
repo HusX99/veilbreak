@@ -263,17 +263,44 @@ test("release.yml gates publish-oci on release, keeps ignore-unfixed:false on bo
   assert.match(trivySteps[1], /skip-setup-trivy:\s*"true"/);
 });
 
-test("CircleCI config preserves 5-distro verification, strict npm allowlist, SHA-256 nFPM, and signed-by .asc APT keyring", () => {
-  const cci = read(".circleci/config.yml");
-  for (const image of ["cimg/node:22.14", "debian:13-slim", "ubuntu:24.04", "fedora:42", "rockylinux:9", "alpine:3.21"]) {
-    assert.ok(cci.includes(image), `CircleCI must include ${image}`);
+test("Redundant CI & native-Linux distro configs are absent while active release channels stay intact", () => {
+  for (const removed of [".circleci", ".circleci/config.yml", "packaging/nfpm.yaml", "flake.nix"]) {
+    assert.equal(fs.existsSync(path.join(ROOT, removed)), false, `${removed} must remain removed`);
   }
-  assert.match(cci, /signed-by=\/etc\/apt\/keyrings\/nodesource\.asc/);
-  assert.doesNotMatch(cci, /\bgnupg\b/, "Ubuntu 24.04 APT reads .asc keyrings natively via gpgv without installing gnupg");
-  assert.doesNotMatch(cci, /trusted=yes|apt-key|--allow-unauthenticated/i);
-  assert.match(cci, /sha256sum -c -/);
-  assert.match(cci, /Strict npm tarball allowlist verified/);
-  assert.doesNotMatch(cci, /\b(?:python3(?:\b|$)|pip3?\s+install|pytest\b)\b/i);
+  for (const kept of ["packaging/homebrew/veilbreak.rb", "packaging/scoop/veilbreak.json", "packaging/aur/PKGBUILD"]) {
+    assert.equal(fs.existsSync(path.join(ROOT, kept)), true, `${kept} must stay intact`);
+  }
+
+  const rel = read(".github/workflows/release.yml");
+  assert.doesNotMatch(rel, /\bnfpm\b|verify-packages|\.(?:deb|rpm|apk)\b/i, "release.yml must omit nFPM and native Linux distro jobs");
+
+  const testJob = extractJob(rel, "test");
+  for (const target of ["Dockerfile", "assets/badges/version.svg", "bin/veilbreak.js", "src/browser-sdk.js", "CHANGELOG.md"]) {
+    assert.ok(testJob.includes(target), `release.yml test job must verify version parity for ${target}`);
+  }
+
+  const buildJob = extractJob(rel, "build");
+  assert.match(buildJob, /npm run build:release/);
+  assert.match(buildJob, /veilbreak-sbom\.cdx\.json/);
+  assert.match(buildJob, /SHA256SUMS\.txt/);
+
+  const releaseJob = extractJob(rel, "release");
+  assert.match(releaseJob, /^\s+needs:\s*\[test,\s*build\]/m, "release job must depend strictly on [test, build]");
+  assert.match(releaseJob, /cosign sign-blob/);
+  assert.match(releaseJob, /actions\/attest-build-provenance@/);
+  assert.match(releaseJob, /softprops\/action-gh-release@/);
+  assert.match(releaseJob, /veilbreak-sbom\.cdx\.json/);
+
+  for (const jobId of ["publish-oci", "sync-taps", "publish-aur", "publish-npm"]) {
+    extractJob(rel, jobId);
+  }
+  assert.match(extractJob(rel, "publish-npm"), /npm publish --provenance --access public/);
+
+  const ci = read(".github/workflows/ci.yml");
+  assert.doesNotMatch(ci, /\bnfpm\b/i, "ci.yml must omit nFPM version checks");
+  for (const target of ["Dockerfile", "assets/badges/version.svg", "bin/veilbreak.js", "src/browser-sdk.js", "CHANGELOG.md"]) {
+    assert.ok(ci.includes(target), `ci.yml must verify version parity for ${target}`);
+  }
 });
 
 test("Manifests, Dockerfile, badge, runtime fallbacks, and CHANGELOG stay in 100% SemVer lockstep", () => {
@@ -281,7 +308,6 @@ test("Manifests, Dockerfile, badge, runtime fallbacks, and CHANGELOG stay in 100
   const ver = pkg.version;
   assert.match(ver, /^[0-9]+\.[0-9]+\.[0-9]+$/, "package.json version must be strict MAJOR.MINOR.PATCH");
 
-  assert.match(read("packaging/nfpm.yaml"), new RegExp(`^version:\\s*"?${ver.replace(/\./g, "\\.")}"?$`, "m"));
   assert.ok(read("Dockerfile").includes(`ARG VERSION="${ver}"`), "Dockerfile VERSION drift");
   assert.ok(read("assets/badges/version.svg").includes(ver), "assets/badges/version.svg version drift");
   assert.ok(read("bin/veilbreak.js").includes(`"${ver}"`), "bin/veilbreak.js fallback version drift");
@@ -348,7 +374,6 @@ test("npm tarball excludes assets/, CI allowlists reject assets/, and README use
     { rel: ".github/workflows/ci.yml", expectedCount: 1 },
     { rel: ".github/workflows/security.yml", expectedCount: 1 },
     { rel: ".github/workflows/release.yml", expectedCount: 2 },
-    { rel: ".circleci/config.yml", expectedCount: 1 },
   ];
   const forbiddenTarballPaths = [
     "assets/veilbreak-hero-dark.svg",

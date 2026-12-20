@@ -1,6 +1,5 @@
 .git
 .github
-.circleci
 .coderabbit.yaml
 .gitleaks.toml
 .gitignore
@@ -18,7 +17,6 @@ assets
 docs
 packaging
 index.html
-flake.nix
 renovate.json
 Dockerfile
 .dockerignore

@@ -33,17 +33,29 @@ Stealth Playwright, driverless CDP forks, and Firecrawl hide standard bot flags 
 
 ## Quickstart
 
-Needs Node.js 20+ and installs with zero external dependencies. The `protect` reverse proxy auto-injects `/__veilbreak/gate.js` into HTML pages:
+Needs Node.js 20+ and installs with zero external dependencies. Install via npm/npx (OIDC provenance), multi-arch GHCR container, Homebrew, Scoop, Arch AUR, or standalone GitHub Release bundles (Cosign + SLSA + CycloneDX SBOM):
 
 ```bash
-git clone https://github.com/HusX99/veilbreak.git
-cd veilbreak
+# Install via npm (or run directly with npx)
+npm install veilbreak
 
-# 1. Try the local playground at http://127.0.0.1:8089/__veilbreak/playground
-node bin/veilbreak.js demo --port 8089 --mode strict
+# Or run the multi-arch OCI container (linux/amd64 & linux/arm64)
+docker run --rm ghcr.io/husx99/veilbreak:latest --help
 
-# 2. Protect any upstream app with persistent bans
-node bin/veilbreak.js protect \
+# Package managers (macOS/Linux Homebrew, Windows Scoop, Arch AUR)
+brew install HusX99/tap/veilbreak      # or: scoop install husx99/veilbreak | yay -S veilbreak-bin
+```
+
+See [Packaging & Distribution Guide](docs/PACKAGING.md) for standalone release bundles, Cosign/SLSA verification, and container paths.
+
+The `protect` reverse proxy auto-injects `/__veilbreak/gate.js` into HTML pages:
+
+```bash
+# Try the local playground at http://127.0.0.1:8089/__veilbreak/playground
+npx veilbreak demo --port 8089 --mode strict
+
+# Protect any upstream app with persistent bans
+npx veilbreak protect \
   --target http://127.0.0.1:3000 \
   --port 8080 \
   --mode balanced \
