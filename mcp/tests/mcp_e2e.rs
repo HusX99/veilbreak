@@ -280,7 +280,7 @@ fn veilbreak_mcp_red_team_sandboxing_secrets_injection_fifo_and_dos() {
     std::os::unix::fs::symlink(outside.join("secret.json"), root.join("link.json")).unwrap();
 
     // Build canary dynamically so Gitleaks never flags source code
-    let canary = format!("VB_CANARY_{}_SECRET_VALUE", "9f8e7d6c5b4a3210");
+    let canary = format!("VB_CANARY_{}_SECRET_VALUE", "vbcanarytest0001");
     let raw_hex = "a1b2c3d4".repeat(8);
 
     let mut lines = init_lines();

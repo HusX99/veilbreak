@@ -24,3 +24,14 @@ regexTarget = "secret"
 regexes = [
   '''^0123456789abcdef0123456789abcdef$''',
 ]
+
+[[allowlists]]
+description = "Synthetic historical MCP env-canary test vector in mcp/tests/mcp_e2e.rs"
+condition = "AND"
+paths = [
+  '''^mcp/tests/mcp_e2e\.rs$''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^9f8e7d6c5b4a3210$''',
+]
