@@ -1,0 +1,30 @@
+[package]
+name = "veilbreak-mcp"
+description = "High-performance, 100% read-only, #![forbid(unsafe_code)] Rust MCP server for VeilBreak anti-stealth auditing, ban-ledger triage, config planning, and 21-bit signal evaluation"
+version = "2.6.0"
+edition = "2021"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/HusX99/veilbreak"
+homepage = "https://github.com/HusX99/veilbreak#readme"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

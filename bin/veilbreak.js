@@ -18,9 +18,9 @@ const {
 
 const pkgVersion = (() => {
   try {
-    return require("../package.json").version || "2.5.1";
+    return require("../package.json").version || "2.6.0";
   } catch {
-    return "2.5.1";
+    return "2.6.0";
   }
 })();
 

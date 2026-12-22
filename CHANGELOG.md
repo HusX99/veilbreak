@@ -3,6 +3,13 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.6.0] - 2026-12-22
+
+### Added
+- **Read-Only Rust MCP Server (`mcp/` -> `veilbreak-mcp`):** Added an Apache-2.0, `#![forbid(unsafe_code)]`, 100% read-only Model Context Protocol stdio server supporting `MCP 2025-11-25` stateful sessions plus `2026-07-28` `server/discover` and stateless `_meta` parity with 4 workspace-jailed tools (`veilbreak_audit_workspace`, `veilbreak_inspect_bans`, `veilbreak_plan_config`, `veilbreak_evaluate_signals`), live JS parity verification (`mcp/tests/js-parity.mjs`), end-to-end Rust integration tests (`mcp/tests/mcp_e2e.rs`), and `--allow-ban-file <ABS_PATH>` opt-in pinning for off-workspace ban ledgers.
+- **MCP CI, Security & Release Automation:** Added Rust MCP fmt/clippy/test/JS-parity checks in `.github/workflows/ci.yml`, `cargo-deny` audit in `.github/workflows/security.yml`, and cross-platform `veilbreak-mcp` release binaries in `.github/workflows/release.yml`, while keeping the Node.js npm package 100% zero-dependency and tarball-clean (excluding `mcp/` and `skills/`).
+- **Docs & Agent Skill Sync:** Documented `veilbreak-mcp` setup, JSON IDE config, and build prerequisites in `README.md`, `docs/PACKAGING.md`, and `skills/veilbreak/SKILL.md`.
+
 ## [2.5.1] - 2026-12-20
 
 ### Changed

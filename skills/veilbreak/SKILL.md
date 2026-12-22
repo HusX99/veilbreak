@@ -65,6 +65,24 @@ When mounting directly in Express (`const { createVeilBreakMiddleware } = requir
 - **Explicit proxy trust & isolated bans**: Pass explicit IP/CIDR allowlists to `--trust-proxy` behind reverse proxies, and keep `--ban-file` separate from any `proxysnare` daemon.
 - **Pair for replay defense**: Browser checks run client-side; pair VeilBreak with server-side authentication, rate limiting, and ProxySnare (`proxysnare/unified`) to stop HTTP Repeater replay. When forwarding to a verifying upstream, pass a >= 32-byte shared HMAC secret via the `VEILBREAK_UPSTREAM_SIGN_KEY` environment variable (avoid passing secrets on the command line) so verified requests carry signed `X-VeilBreak-Verified` (`VB_VERIFIED_V1`) handoff headers and client-forged headers are stripped.
 
+## MCP Server (Read-Only Rust Stdio)
+
+Build the standalone `#![forbid(unsafe_code)]`, Apache-2.0 Rust stdio MCP server (`2025-11-25` stateful + `2026-07-28` `server/discover` & `_meta` stateless parity) from a source checkout via `cargo build --locked --release --manifest-path mcp/Cargo.toml` (produces `mcp/target/release/veilbreak-mcp`; excluded from the zero-dependency npm tarball).
+
+- **Strictly read-only tools**: `veilbreak_audit_workspace`, `veilbreak_inspect_bans`, `veilbreak_plan_config`, and `veilbreak_evaluate_signals`.
+- **MCP vs CLI boundary**: Use `veilbreak-mcp` for workspace posture audits, persistent ban inspection (opt in to out-of-workspace files via `--allow-ban-file <ABS_PATH>`), config planning, and offline signal triage; keep long-running proxies (`protect`, `demo`) in CLI workflows and never pass `VEILBREAK_UPSTREAM_SIGN_KEY` in MCP arguments.
+
+```json
+{
+  "mcpServers": {
+    "veilbreak": {
+      "command": "/path/to/veilbreak/mcp/target/release/veilbreak-mcp",
+      "args": ["--root", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
 ## Verification
 
 ```bash

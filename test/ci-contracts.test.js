@@ -314,6 +314,8 @@ test("Manifests, Dockerfile, badge, runtime fallbacks, and CHANGELOG stay in 100
   assert.ok(read("src/browser-sdk.js").includes(`"${ver}"`), "src/browser-sdk.js fallback version drift");
   assert.ok(read("benchmarks/run_live_benchmark.js").includes(`"${ver}"`), "benchmarks/run_live_benchmark.js fallback version drift");
   assert.ok(read("CHANGELOG.md").includes(`## [${ver}] - `), "CHANGELOG.md missing version section");
+  assert.ok(read("mcp/Cargo.toml").includes(`version = "${ver}"`), "mcp/Cargo.toml version drift");
+  assert.ok(read("mcp/Cargo.lock").includes(`version = "${ver}"`), "mcp/Cargo.lock version drift");
 });
 
 test("Agent Skill conforms to agentskills.io, matches live CLI flags, and README exposes one-command install", () => {
@@ -381,6 +383,8 @@ test("npm tarball excludes assets/, CI allowlists reject assets/, and README use
     "package/assets/veilbreak-hero-dark.svg",
     "test/veilbreak.test.js",
     "skills/veilbreak/SKILL.md",
+    "mcp/Cargo.toml",
+    "mcp/src/main.rs",
     ".env",
   ];
   const permittedTarballPaths = [
@@ -474,4 +478,20 @@ test("package.json and ci.yml enforce Node ESM consumer smoke for all exports an
     const spec = sub === "." ? "veilbreak" : `veilbreak/${sub.slice(2)}`;
     assert.ok(testJob.includes(`from "${spec}"`), `ESM smoke must import subpath export '${spec}'`);
   }
+
+  const rustJob = extractJob(ci, "rust-mcp");
+  assert.match(rustJob, /cargo clippy --manifest-path mcp\/Cargo\.toml --locked --all-targets -- -D warnings/);
+  assert.match(rustJob, /node mcp\/tests\/js-parity\.mjs/);
+
+  const sec = read(".github/workflows/security.yml");
+  const rustSupply = extractJob(sec, "rust-supply-chain");
+  assert.match(rustSupply, /EmbarkStudios\/cargo-deny-action@/);
+  assert.match(rustSupply, /manifest-path:\s*mcp\/Cargo\.toml/);
+  assert.match(rustSupply, /arguments:\s*--locked --config mcp\/deny\.toml/);
+  assert.match(rustSupply, /command-arguments:\s*advisories bans licenses sources/);
+
+  assert.ok(
+    !pkg.files.some((f) => String(f).replace(/\/+$/, "") === "mcp"),
+    "mcp/ must remain excluded from npm tarball files allowlist"
+  );
 });

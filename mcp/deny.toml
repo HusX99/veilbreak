@@ -1,0 +1,40 @@
+# cargo-deny v2 supply-chain policy for veilbreak-mcp
+
+[graph]
+all-features = true
+
+[output]
+feature-depth = 1
+
+[advisories]
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+]
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+deny = [
+    { crate = "tokio" },
+    { crate = "rmcp" },
+    { crate = "regex" },
+    { crate = "reqwest" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

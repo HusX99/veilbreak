@@ -191,6 +191,21 @@ npx skills add HusX99/veilbreak
 
 [View on skills.sh](https://skills.sh/husx99/veilbreak/veilbreak) &nbsp;&bull;&nbsp; [Skill Source](skills/veilbreak/SKILL.md) &nbsp;&bull;&nbsp; Full ecosystem skill: `npx skills add HusX99/vibe-slayer`
 
+### MCP Server
+
+Build the optional read-only Rust stdio MCP server from a git source checkout with Rust 1.88+ (`cargo build --locked --release --manifest-path mcp/Cargo.toml` -> `mcp/target/release/veilbreak-mcp`; `mcp/` is excluded from npm and package-manager releases) and register it in any MCP-compatible IDE or agent:
+
+```json
+{
+  "mcpServers": {
+    "veilbreak": {
+      "command": "/path/to/veilbreak/mcp/target/release/veilbreak-mcp",
+      "args": ["--root", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
 ## Documentation
 
 All 20 browser checks, scoring rules, ban strictness tiers, browser edge cases, and known limits live in `docs/`:

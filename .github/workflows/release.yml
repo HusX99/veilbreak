@@ -53,6 +53,8 @@ jobs:
           grep -Fq "\"${VER}\"" bin/veilbreak.js
           grep -Fq "\"${VER}\"" src/browser-sdk.js
           grep -Fq "## [${VER}] - " CHANGELOG.md
+          grep -Fq "version = \"${VER}\"" mcp/Cargo.toml
+          grep -Fq "version = \"${VER}\"" mcp/Cargo.lock
 
       - name: Cache npm downloads for pinned TypeScript checks
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -75,6 +77,23 @@ jobs:
           echo $$ | sudo tee "$CG_ROOT/runner/cgroup.procs" >/dev/null
           node -e 'require("./benchmarks/run_live_benchmark.js").assertLinuxContainmentReady()'
           npm test
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-bin: "false"
+          workspaces: |
+            mcp -> target
+
+      - name: Verify Rust MCP server release build & live JS parity
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path mcp/Cargo.toml --locked --release
+          cargo build --manifest-path mcp/Cargo.toml --locked --release
+          node mcp/tests/js-parity.mjs
 
   build:
     name: Build Standalone Bundles, npm Tarball & CycloneDX SBOM

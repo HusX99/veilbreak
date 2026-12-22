@@ -49,7 +49,7 @@ Inside the container, standalone browser gate assets and license files live at:
 Download the single-file CLI directly on any OS with Node.js 20+:
 
 ```bash
-VER=2.5.1
+VER=2.6.0
 BASE="https://github.com/HusX99/veilbreak/releases/download/v${VER}"
 curl -fsSLO "${BASE}/veilbreak-cli.cjs"
 curl -fsSLO "${BASE}/SHA256SUMS.txt"
@@ -94,7 +94,7 @@ git clone https://aur.archlinux.org/veilbreak-bin.git
 Every tagged release includes `SHA256SUMS.txt`, a keyless Sigstore Cosign bundle (`SHA256SUMS.txt.sigstore.json`), a CycloneDX SBOM (`veilbreak-sbom.cdx.json`), and GitHub SLSA build provenance attestations:
 
 ```bash
-VER=2.5.1
+VER=2.6.0
 BASE="https://github.com/HusX99/veilbreak/releases/download/v${VER}"
 curl -fsSLO "${BASE}/SHA256SUMS.txt"
 curl -fsSLO "${BASE}/SHA256SUMS.txt.sigstore.json"
@@ -125,4 +125,14 @@ npm run build:release
 # Outputs dist/veilbreak-cli.cjs, dist/veilbreak-gate.js,
 # dist/veilbreak-gate.balanced.js, dist/SRI.txt, and dist/SHA256SUMS.txt
 (cd dist && sha256sum -c SHA256SUMS.txt)
+```
+
+### Rust MCP Server (`veilbreak-mcp`)
+
+The optional read-only Rust stdio MCP server lives in `mcp/` (strictly excluded from the zero-dependency npm tarball allowlist). Build and verify it locally with Rust 1.88+:
+
+```bash
+cargo build --locked --release --manifest-path mcp/Cargo.toml
+cargo test --locked --manifest-path mcp/Cargo.toml
+node mcp/tests/js-parity.mjs
 ```
