@@ -7,6 +7,7 @@ This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is li
 
 ### Fixed
 - **Reliable README Badges (`README.md`, `test/ci-contracts.test.js`):** Replaced external `img.shields.io` README badges (which intermittently failed with GitHub `camo` `504 Gateway Timeout`) with self-hosted `assets/badges/{version,deps,license}.svg` raw URLs and GitHub's native Actions CI workflow badge, backed by contract assertions in `test/ci-contracts.test.js`.
+- **Plain-English README, Live `reverse-engineer-anything` Benchmarks & Docs Accuracy (`README.md`, `SECURITY.md`, `docs/*.md`, `assets/veilbreak-arch-*.svg`, `package.json`):** Rewrote `README.md` for clarity and quickstart-first onboarding with a real-world analogy and verified live `reverse-engineer-anything` (REA) capture benchmarks (`0` secrets leaked in Launch and stealth-UA Connect CDP modes under `strict`), synced architecture SVGs (`15` -> `20` invariants), corrected signal weights and passive click gating in `docs/invariants-and-threat-model.md`, documented all 6 CLI subcommands (`gate`, `snippet`, `--stealth`) in `docs/getting-started-beginners.md`, fixed PowerShell syntax highlighting in `docs/PACKAGING.md`, and added root `SECURITY.md`.
 
 ## [2.6.0] - 2026-12-22
 

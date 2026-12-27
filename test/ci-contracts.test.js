@@ -314,6 +314,15 @@ test("Manifests, Dockerfile, badge, runtime fallbacks, and CHANGELOG stay in 100
   assert.ok(read("src/browser-sdk.js").includes(`"${ver}"`), "src/browser-sdk.js fallback version drift");
   assert.ok(read("benchmarks/run_live_benchmark.js").includes(`"${ver}"`), "benchmarks/run_live_benchmark.js fallback version drift");
   assert.ok(read("CHANGELOG.md").includes(`## [${ver}] - `), "CHANGELOG.md missing version section");
+  const escapedVer = ver.replace(/\./g, "\\.");
+  const secVerRe = new RegExp(`\\(\`v${escapedVer}\`\\)`);
+  assert.match(read("SECURITY.md"), secVerRe, "SECURITY.md version drift");
+  assert.doesNotMatch(`(\`v${ver}0\`)`, secVerRe, "SECURITY.md version matcher must reject prefix-only matches");
+  const pkgVerMatches = [...read("docs/PACKAGING.md").matchAll(/^VER="([0-9]+\.[0-9]+\.[0-9]+)"$/gm)];
+  assert.ok(pkgVerMatches.length >= 3, "docs/PACKAGING.md must pin VER in all download/attestation snippets");
+  for (const m of pkgVerMatches) {
+    assert.equal(m[1], ver, `docs/PACKAGING.md VER="${m[1]}" drifts from ${ver}`);
+  }
   assert.ok(read("mcp/Cargo.toml").includes(`version = "${ver}"`), "mcp/Cargo.toml version drift");
   assert.ok(read("mcp/Cargo.lock").includes(`version = "${ver}"`), "mcp/Cargo.lock version drift");
 });

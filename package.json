@@ -1,7 +1,7 @@
 {
   "name": "veilbreak",
   "version": "2.6.1",
-  "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate — 20 cross-engine invariants, active CDP fingerprinting, interaction kinematics, SRI, adjustable security presets, and middleware",
+  "description": "Silent anti-bot gate for Node.js that blocks AI reverse-engineering agents, headless scrapers, and stealth browsers without CAPTCHAs.",
   "main": "src/index.js",
   "types": "src/index.d.ts",
   "exports": {
@@ -72,6 +72,7 @@
     "browser-fingerprinting",
     "security",
     "anti-scraping",
+    "anti-reverse-engineering",
     "middleware",
     "zero-dependency"
   ],
