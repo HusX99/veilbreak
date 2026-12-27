@@ -30,7 +30,7 @@
 
 </div>
 
-<details id="why-veilbreak" open>
+<details open>
 <summary>
 
 ## Why VeilBreak
@@ -43,7 +43,7 @@ Modern scrapers and **vibe reverse engineering** agents (such as [`reverse-engin
 
 </details>
 
-<details id="quickstart" open>
+<details open>
 <summary>
 
 ## Quickstart
@@ -65,14 +65,13 @@ Put VeilBreak in front of any existing backend app (automatically injects the br
 npx veilbreak protect --target "http://127.0.0.1:3000" --port 8080 --mode "balanced"
 ```
 
-> [!TIP]
-> Preview a configuration in plain English without starting a server: `npx veilbreak explain "block stealth browsers on http://localhost:3000 on port 8080"`.
+> **Tip:** Preview a configuration in plain English without starting a server: `npx veilbreak explain "block stealth browsers on http://localhost:3000 on port 8080"`.
 
 Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Scoop, AUR, or signed upstream headers (`X-VeilBreak-Verified`)? See [Beginner's Guide](docs/getting-started-beginners.md) and [Packaging Guide](docs/PACKAGING.md).
 
 </details>
 
-<details id="how-it-works">
+<details>
 <summary>
 
 ## How it works
@@ -102,7 +101,7 @@ flowchart LR
 
 </details>
 
-<details id="modes">
+<details>
 <summary>
 
 ## Modes
@@ -119,7 +118,7 @@ flowchart LR
 
 </details>
 
-<details id="benchmarks">
+<details>
 <summary>
 
 ## Benchmarks
@@ -145,12 +144,11 @@ Tested against a local web app serving a protected JSON API (`strict` blocks at 
 
 Full signal tables, `strict` vs `balanced` reconciliation, and reproduction steps live in [`docs/invariants-and-threat-model.md`](docs/invariants-and-threat-model.md).
 
-> [!NOTE]
-> Because browser checks execute in client JavaScript, a determined attacker driving a real OS browser with human-like input or forging attestations sits at the client-side limit—always pair VeilBreak with server-side auth, rate limiting, and [ProxySnare](https://github.com/HusX99/proxysnare) for replay defense.
+> **Note:** Because browser checks execute in client JavaScript, a determined attacker driving a real OS browser with human-like input or forging attestations sits at the client-side limit—always pair VeilBreak with server-side auth, rate limiting, and [ProxySnare](https://github.com/HusX99/proxysnare) for replay defense.
 
 </details>
 
-<details id="ecosystem">
+<details>
 <summary>
 
 ## Ecosystem
@@ -161,7 +159,7 @@ Use VeilBreak standalone, or pair it with [VibeSlayer](https://github.com/HusX99
 
 </details>
 
-<details id="ai-agent-skill">
+<details>
 <summary>
 
 ## AI Agent Skill
@@ -178,7 +176,7 @@ npx skills add HusX99/veilbreak
 
 </details>
 
-<details id="documentation">
+<details>
 <summary>
 
 ## Documentation
@@ -193,7 +191,7 @@ npx skills add HusX99/veilbreak
 
 </details>
 
-<details id="license">
+<details>
 <summary>
 
 ## License
