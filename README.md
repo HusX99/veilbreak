@@ -30,13 +30,25 @@
 
 </div>
 
+<details id="why-veilbreak" open>
+<summary>
+
 ## Why VeilBreak
+
+</summary>
 
 Modern scrapers and **vibe reverse engineering** agents (such as [`reverse-engineer-anything`](https://github.com/morluto/rea)) no longer just curl your HTML—they launch automated browsers or attach a remote debugger to a real Chrome window to copy your site and live API responses. Traditional defenses either miss stealth tools or throw annoying CAPTCHAs and popups at legitimate visitors.
 
 **Think of VeilBreak as a silent bouncer who watches how guests walk instead of demanding a puzzle.** In ~20 ms, it checks whether a visitor is a genuine browser or an automated imitation. Real visitors on Chrome, Firefox, Safari, Brave, mobile devices, and screen readers walk straight in with zero popups, while automated scrapers and remote-controlled browsers receive a `403`.
 
+</details>
+
+<details id="quickstart" open>
+<summary>
+
 ## Quickstart
+
+</summary>
 
 Requires **Node.js 20+** and installs with **zero external dependencies**.
 
@@ -58,7 +70,14 @@ npx veilbreak protect --target "http://127.0.0.1:3000" --port 8080 --mode "balan
 
 Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Scoop, AUR, or signed upstream headers (`X-VeilBreak-Verified`)? See [Beginner's Guide](docs/getting-started-beginners.md) and [Packaging Guide](docs/PACKAGING.md).
 
+</details>
+
+<details id="how-it-works">
+<summary>
+
 ## How it works
+
+</summary>
 
 ```mermaid
 flowchart LR
@@ -73,19 +92,22 @@ flowchart LR
 - **Drop-in deployment:** Run as a zero-code reverse proxy in front of any backend, mount as Express middleware, or gate a single widget with `<veil-break>`.
 - **Escalating IP and subnet bans:** Five ban-escalation levels (`relaxed` to `fortress`) persist repeat-offender lockouts to disk across restarts.
 
-<details>
-  <summary><strong>Full architecture diagram</strong></summary>
-  <br />
-  <p align="center">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" />
-      <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" alt="VeilBreak Architecture" width="100%" />
-    </picture>
-  </p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" />
+    <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" alt="VeilBreak Architecture" width="100%" />
+  </picture>
+</p>
+
 </details>
 
+<details id="modes">
+<summary>
+
 ## Modes
+
+</summary>
 
 | Mode | Recommended for | Summary |
 | :--- | :--- | :--- |
@@ -95,7 +117,14 @@ flowchart LR
 | **`paranoid`** | Maximum hardening | Heavier 14-bit proof-of-work challenge, immediate debugger block, and headless virtual-GPU denial |
 | **`off`** | Local tests | Turns all checks off |
 
+</details>
+
+<details id="benchmarks">
+<summary>
+
 ## Benchmarks
+
+</summary>
 
 ### Live `reverse-engineer-anything` (REA) capture test (`v2.6.1`, `strict` mode, `rea-agents` v6.9.0, 2026-12-27)
 
@@ -119,11 +148,25 @@ Full signal tables, `strict` vs `balanced` reconciliation, and reproduction step
 > [!NOTE]
 > Because browser checks execute in client JavaScript, a determined attacker driving a real OS browser with human-like input or forging attestations sits at the client-side limit—always pair VeilBreak with server-side auth, rate limiting, and [ProxySnare](https://github.com/HusX99/proxysnare) for replay defense.
 
+</details>
+
+<details id="ecosystem">
+<summary>
+
 ## Ecosystem
+
+</summary>
 
 Use VeilBreak standalone, or pair it with [VibeSlayer](https://github.com/HusX99/vibe-slayer) (encrypts shipped apps, models, and files at rest) and [ProxySnare](https://github.com/HusX99/proxysnare) (stops API replay and request tampering).
 
+</details>
+
+<details id="ai-agent-skill">
+<summary>
+
 ## AI Agent Skill
+
+</summary>
 
 Install the VeilBreak skill for Claude Code, Cursor, Codex, Copilot, or Antigravity:
 
@@ -133,7 +176,14 @@ npx skills add HusX99/veilbreak
 
 [View on skills.sh](https://skills.sh/husx99/veilbreak/veilbreak) &nbsp;&bull;&nbsp; [Skill Source](skills/veilbreak/SKILL.md) &nbsp;&bull;&nbsp; Optional read-only MCP server: [Packaging Guide](docs/PACKAGING.md#rust-mcp-server-veilbreak-mcp)
 
+</details>
+
+<details id="documentation">
+<summary>
+
 ## Documentation
+
+</summary>
 
 - [Beginner's Guide](docs/getting-started-beginners.md) — Plain-English commands, CLI reference, Express middleware, `<veil-break>`, and production rollout checklist
 - [Browser Checks & Threat Model](docs/invariants-and-threat-model.md) — All 20 checks, scoring weights, ban presets, `X-VeilBreak-Verified` handoff, full benchmarks, and limits
@@ -141,8 +191,17 @@ npx skills add HusX99/veilbreak
 - [Security Policy](https://github.com/HusX99/veilbreak/blob/main/SECURITY.md) — Architecture boundaries, known limits, and vulnerability reporting
 - [Benchmark Data](benchmarks/results.json) — Raw archived 19-browser suite results
 
+</details>
+
+<details id="license">
+<summary>
+
 ## License
 
+</summary>
+
 Apache License 2.0. See [LICENSE](LICENSE).
+
+</details>
 
 <p align="right"><a href="#top">Back to top</a></p>
