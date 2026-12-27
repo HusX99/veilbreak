@@ -78,13 +78,13 @@ Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Sco
 
 </summary>
 
-```mermaid
-flowchart LR
-    H["Real Visitors"] --> V["VeilBreak (~20 ms)"]
-    B["AI Agents & Stealth Browsers"] --> V
-    V -- "Genuine browser" --> A["Your App & API"]
-    V -- "Automation detected" --> X["403 (+ Repeat IP Ban)"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-flow-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-flow-light.svg" />
+    <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-flow-light.svg" alt="How VeilBreak works: web traffic passes through VeilBreak's 20 browser checks, single-use tickets and click proofs, and repeat-IP lockouts so real visitors pass silently in ~20 ms while bots receive 403 blocks and 429 IP lockouts" width="100%" />
+  </picture>
+</p>
 
 - **Silent for humans:** No CAPTCHAs, puzzles, or interstitial screens—built to respect Brave Shields, Safari, mobile roaming, keyboard navigation, and screen readers.
 - **20 cross-engine browser checks:** Catches headless clouds, stealth plugins, active remote debuggers, and patched anti-detect browsers across passive probes and click behavior.
@@ -95,7 +95,7 @@ flowchart LR
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" />
-    <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" alt="VeilBreak Architecture" width="100%" />
+    <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" alt="VeilBreak Architecture: untrusted browsers cross the trust boundary into VeilBreak Gate, which issues single-use PoW tickets back to clients, verifies 20 browser checks, click physics, request headers, and unified VB_HS_V3/V4 proofs, forwards real users to upstream apps with optional VB_VERIFIED_V1 HMAC, and blocks bots with 403 denies or 429 IP and /24 /48 lockouts" width="100%" />
   </picture>
 </p>
 

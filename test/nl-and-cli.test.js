@@ -135,6 +135,8 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
     "bin/veilbreak.js",
     "src/nl.js",
     "docs/getting-started-beginners.md",
+    "assets/veilbreak-flow-dark.svg",
+    "assets/veilbreak-flow-light.svg",
     "assets/veilbreak-arch-dark.svg",
     "assets/veilbreak-arch-light.svg",
   ]) {

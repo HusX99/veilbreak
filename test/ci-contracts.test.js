@@ -377,7 +377,10 @@ test("Agent Skill conforms to agentskills.io, matches live CLI flags, and README
 test("npm tarball excludes assets/, CI allowlists reject assets/, and README uses absolute GitHub raw asset URLs", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.ok(
-    !pkg.files.some((f) => String(f).replace(/\/+$/, "") === "assets"),
+    !pkg.files.some((f) => {
+      const norm = String(f).replace(/^\.\//, "").replace(/\/+$/, "");
+      return norm === "assets" || norm.startsWith("assets/");
+    }),
     "assets/ must remain excluded from npm tarball files allowlist"
   );
 
@@ -388,6 +391,7 @@ test("npm tarball excludes assets/, CI allowlists reject assets/, and README use
   ];
   const forbiddenTarballPaths = [
     "assets/veilbreak-hero-dark.svg",
+    "assets/veilbreak-flow-dark.svg",
     "assets/veilbreak-arch-light.svg",
     "package/assets/veilbreak-hero-dark.svg",
     "test/veilbreak.test.js",
@@ -421,6 +425,8 @@ test("npm tarball excludes assets/, CI allowlists reject assets/, and README use
 
   const readme = read("README.md");
   assert.doesNotMatch(readme, /\b(?:src|srcset)=["'](?:\.\/)?assets\//, "README.md must not use relative assets/ image URLs");
+  assert.doesNotMatch(readme, /!\[[^\]]*\]\((?:\.\/)?assets\//, "README.md must not use relative Markdown assets/ links");
+  assert.doesNotMatch(readme, /```mermaid/i, "README.md must use standalone light/dark SVGs instead of raw Mermaid blocks");
   assert.doesNotMatch(readme, /img\.shields\.io/i, "README.md must not rely on external img.shields.io badges");
   assert.ok(
     readme.includes("https://github.com/HusX99/veilbreak/actions/workflows/ci.yml/badge.svg?branch=main"),
@@ -429,6 +435,8 @@ test("npm tarball excludes assets/, CI allowlists reject assets/, and README use
   for (const asset of [
     "veilbreak-hero-dark.svg",
     "veilbreak-hero-light.svg",
+    "veilbreak-flow-dark.svg",
+    "veilbreak-flow-light.svg",
     "veilbreak-arch-dark.svg",
     "veilbreak-arch-light.svg",
     "badges/version.svg",
@@ -443,6 +451,25 @@ test("npm tarball excludes assets/, CI allowlists reject assets/, and README use
       readme.includes(`https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/${asset}`),
       `README.md must reference absolute raw GitHub URL for ${asset}`
     );
+  }
+  const externalSvgRefRe = /(?:https?:\/\/|\b(?:(?:xlink:)?href|src)\s*=\s*["']\s*\/\/|\burl\(\s*["']?\s*\/\/)/i;
+  assert.equal(externalSvgRefRe.test('<image href="//example.org/pixel.png"/>'), true, "must reject scheme-relative href");
+  assert.equal(externalSvgRefRe.test('<rect style="fill:url(//example.org/grad)"/>'), true, "must reject scheme-relative CSS url()");
+  assert.equal(externalSvgRefRe.test('<rect filter="url(#vba-light-shadow)"/><use href="#local-id"/>'), false, "must allow local fragment references");
+  for (const diag of [
+    "veilbreak-flow-dark.svg",
+    "veilbreak-flow-light.svg",
+    "veilbreak-arch-dark.svg",
+    "veilbreak-arch-light.svg",
+  ]) {
+    const svg = read(`assets/${diag}`);
+    const cleaned = svg.replace(/\bxmlns="http:\/\/www\.w3\.org\/2000\/svg"/, "");
+    assert.match(svg, /role="img"/, `${diag} must set role="img"`);
+    assert.match(svg, /<title>[^<]+<\/title>/, `${diag} must declare <title>`);
+    assert.match(svg, /aria-label="[^"]+"/, `${diag} must declare aria-label`);
+    assert.match(svg, /prefers-reduced-motion:\s*reduce/, `${diag} must include reduced-motion fallback`);
+    assert.doesNotMatch(svg, /<script|<foreignObject|@import/i, `${diag} must not contain scripts, foreignObject, or @import`);
+    assert.doesNotMatch(cleaned, externalSvgRefRe, `${diag} must not reference external or scheme-relative URLs`);
   }
 });
 

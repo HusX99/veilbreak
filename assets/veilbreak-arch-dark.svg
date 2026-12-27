@@ -1,154 +1,258 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="980" height="476" viewBox="0 0 980 476" role="img" aria-label="VeilBreak Dual-Stage Browser Integrity Gate Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="544" viewBox="0 0 1060 544" role="img" aria-label="VeilBreak Architecture: untrusted browsers cross the trust boundary into VeilBreak Gate, which issues single-use PoW tickets back to clients, verifies 20 browser checks, click physics, request headers, and unified VB_HS_V3/V4 proofs, forwards real users to upstream apps with optional VB_VERIFIED_V1 HMAC, and blocks bots with 403 denies or 429 IP and /24 /48 lockouts">
+  <title>VeilBreak Architecture</title>
   <defs>
-    <marker id="vb-edge-dark" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-      <path d="M 1.5 2 L 7.5 5 L 1.5 8" fill="none" stroke="#5A6F8A" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="vb-acc-dark" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-      <path d="M 1.5 2 L 7.5 5 L 1.5 8" fill="none" stroke="#38BDF8" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="vb-ok-dark" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-      <path d="M 1.5 2 L 7.5 5 L 1.5 8" fill="none" stroke="#34D399" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="vb-deny-dark" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-      <path d="M 1.5 2 L 7.5 5 L 1.5 8" fill="none" stroke="#F87171" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <clipPath id="vb-clip-ok-dark"><rect x="802" y="138" width="156" height="114" rx="9"/></clipPath>
-    <clipPath id="vb-clip-dn-dark"><rect x="802" y="296" width="156" height="114" rx="9"/></clipPath>
+    <pattern id="vba-dark-dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="0.85" fill="#334155" opacity="0.42"/>
+    </pattern>
+    <filter id="vba-dark-shadow" x="-8%" y="-14%" width="116%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+    <clipPath id="vba-dark-canvas-clip">
+      <rect x="1" y="1" width="1058" height="542" rx="20"/>
+    </clipPath>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
-      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
-      .hub-title { font-size: 14.5px; font-weight: 700; fill: #F0F6FC; letter-spacing: -0.2px; }
-      .badge-txt { font-size: 9.5px; font-weight: 700; fill: #7DD3FC; letter-spacing: 0.55px; text-anchor: middle; }
-      .col-hdr   { font-size: 10.4px; font-weight: 700; fill: #D8E4F2; letter-spacing: 0.6px; }
-      .step-num  { font-size: 10px; font-weight: 700; fill: #7DD3FC; text-anchor: middle; }
-      .card-ttl  { font-size: 12px; font-weight: 700; fill: #F0F6FC; }
-      .body      { font-size: 10.6px; font-weight: 400; fill: #BACAE0; }
-      .muted     { font-size: 10.1px; font-weight: 400; fill: #93A8C2; }
-      .muted-c   { font-size: 10px; font-weight: 400; fill: #93A8C2; text-anchor: middle; }
-      .mono-c    { font-size: 10px; font-weight: 700; fill: #7DD3FC; text-anchor: middle; }
-      .pill-txt  { font-size: 8.8px; font-weight: 700; fill: #7DD3FC; letter-spacing: 0.45px; text-anchor: middle; }
-      .tag-txt   { font-size: 8.8px; font-weight: 700; fill: #A6BAD2; letter-spacing: 0.45px; text-anchor: middle; }
-      .ok-t      { font-size: 12px; font-weight: 700; fill: #A7F3D0; }
-      .dn-t      { font-size: 12px; font-weight: 700; fill: #FECACA; }
-      .edge      { fill: none; stroke: #5A6F8A; stroke-width: 1.4; stroke-linecap: round; }
-      .edge-acc  { fill: none; stroke: #38BDF8; stroke-width: 1.5; stroke-linecap: round; }
-      .edge-ok   { fill: none; stroke: #34D399; stroke-width: 1.5; stroke-linecap: round; }
-      .edge-deny { fill: none; stroke: #F87171; stroke-width: 1.5; stroke-linecap: round; }
+      .hdr-title { font-size: 15px; font-weight: 700; fill: #F8FAFC; letter-spacing: -0.015em; }
+      .hdr-sub { font-size: 12.5px; font-weight: 400; fill: #94A3B8; }
+      .hdr-pill { font-size: 11px; font-weight: 600; fill: #CBD5E1; text-anchor: middle; }
+      .zone-lbl { font-size: 11px; font-weight: 700; letter-spacing: 0.07em; fill: #94A3B8; }
+      .zone-lbl-acc { font-size: 11px; font-weight: 700; letter-spacing: 0.07em; fill: #7DD3FC; }
+      .zone-sub { font-size: 11px; font-weight: 500; fill: #94A3B8; text-anchor: end; }
+      .tb-pill { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; fill: #7DD3FC; text-anchor: middle; }
+      .card-title { font-size: 13.5px; font-weight: 600; fill: #F1F5F9; letter-spacing: -0.01em; }
+      .card-sub { font-size: 11.8px; font-weight: 400; fill: #94A3B8; }
+      .wire-pill { font-size: 11px; font-weight: 600; text-anchor: middle; }
+      .foot-txt { font-size: 11.5px; font-weight: 500; fill: #CBD5E1; }
+      .foot-end { font-size: 11.5px; font-weight: 500; fill: #94A3B8; text-anchor: end; }
+      .beam-a {
+        fill: none;
+        stroke: #38BDF8;
+        stroke-width: 1.85;
+        stroke-linecap: round;
+        stroke-dasharray: 18 82;
+        stroke-dashoffset: 100;
+        animation: vba-dark-flow 3.6s linear infinite;
+      }
+      .beam-ok {
+        fill: none;
+        stroke: #34D399;
+        stroke-width: 1.85;
+        stroke-linecap: round;
+        stroke-dasharray: 18 82;
+        stroke-dashoffset: 100;
+        animation: vba-dark-flow 3.6s linear infinite;
+      }
+      .beam-deny {
+        fill: none;
+        stroke: #F87171;
+        stroke-width: 1.85;
+        stroke-linecap: round;
+        stroke-dasharray: 18 82;
+        stroke-dashoffset: 100;
+        animation: vba-dark-flow 3.6s linear infinite;
+      }
+      @keyframes vba-dark-flow {
+        from { stroke-dashoffset: 100; }
+        to { stroke-dashoffset: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .beam-a, .beam-ok, .beam-deny { animation: none; stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.55; }
+      }
     </style>
   </defs>
 
-  <!-- Self-contained rounded surface canvas -->
-  <rect x="1" y="1" width="978" height="474" rx="14" fill="#0D1117" stroke="#21262D" stroke-width="1"/>
+  <!-- Outer Canvas -->
+  <rect x="1" y="1" width="1058" height="542" rx="20" fill="#0B0F17"/>
+  <g clip-path="url(#vba-dark-canvas-clip)">
+    <rect x="1" y="60" width="1058" height="432" fill="url(#vba-dark-dots)"/>
+    <!-- Header Rail -->
+    <rect x="1" y="1" width="1058" height="59" fill="#0F141F"/>
+    <line x1="1" y1="60" x2="1059" y2="60" stroke="#1E293B" stroke-width="1"/>
+    <!-- Footer Rail -->
+    <rect x="1" y="492" width="1058" height="51" fill="#0F141F"/>
+    <line x1="1" y1="492" x2="1059" y2="492" stroke="#1E293B" stroke-width="1"/>
+  </g>
+  <rect x="1" y="1" width="1058" height="542" rx="20" fill="none" stroke="#1E293B" stroke-width="1"/>
 
-  <!-- TOP BANNER -->
-  <g id="vb-header">
-    <rect x="22" y="20" width="936" height="56" rx="10" fill="#111824" stroke="#38BDF8" stroke-width="1.2"/>
-    <line x1="120" y1="20.6" x2="860" y2="20.6" stroke="#7DD3FC" stroke-width="1" opacity="0.4"/>
-
-    <rect x="38" y="37.5" width="114" height="21" rx="5" fill="#0D2538" stroke="#25638A" stroke-width="0.9"/>
-    <text class="mono badge-txt" x="95" y="51.5">DUAL-STAGE GATE</text>
-
-    <text class="sans hub-title" x="168" y="52.5">VeilBreak — Multi-Engine Browser Integrity Architecture</text>
-
-    <rect x="740" y="37.5" width="202" height="21" rx="5" fill="#0D2538" stroke="#25638A" stroke-width="0.9"/>
-    <text class="mono badge-txt" x="841" y="51.5">20 INVARIANTS · ZERO DEPS</text>
+  <!-- Header Content -->
+  <g>
+    <rect x="24" y="17" width="26" height="26" rx="7" fill="#0D243A"/>
+    <g transform="translate(29.5 22.5) scale(0.625)" fill="none" stroke="#38BDF8" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19 6v5.4c0 4.5-3 7.9-7 9.3-4-1.4-7-4.8-7-9.3V6l7-2.8Z"/><path d="m9 12 2 2 4-4"/></g>
+    <text class="sans" x="60" y="35"><tspan class="hdr-title">VeilBreak Architecture</tspan><tspan class="hdr-sub" dx="10">·  Silent browser integrity gate before your app</tspan></text>
+    <rect x="874" y="18" width="162" height="25" rx="12.5" fill="#172030" stroke="#263349" stroke-width="1"/>
+    <text class="sans hdr-pill" x="955" y="34.5">Zero Deps · Node 20+</text>
   </g>
 
-  <!-- INCOMING CLIENT -->
-  <g id="vb-col1">
-    <rect x="22" y="170" width="154" height="208" rx="11" fill="#101620" stroke="#233044" stroke-width="1.15"/>
-    <text class="sans col-hdr" x="36" y="199.5">CLIENT</text>
-    <line x1="36" y1="216" x2="162" y2="216" stroke="#1D2838" stroke-width="1"/>
+  <!-- Zone Headers & Containers -->
+  <g>
+    <!-- Zone: Client (Untrusted) -->
+    <text class="sans zone-lbl" x="28" y="85">CLIENT</text>
+    <text class="sans zone-sub" x="286" y="85">Browser / Agent</text>
+    <rect x="24" y="98" width="264" height="382" rx="16" fill="#0C1019" stroke="#293548" stroke-width="1.15" stroke-dasharray="5 4"/>
 
-    <text class="sans card-ttl" x="36" y="242">Browser / Agent</text>
-    <text class="sans body" x="36" y="264">Chromium · Gecko</text>
-    <text class="sans muted" x="36" y="282">Human, Headless,</text>
-    <text class="sans muted" x="36" y="298">or Stealth Fork</text>
+    <!-- Trust Boundary Divider -->
+    <line x1="368" y1="98" x2="368" y2="480" stroke="#38BDF8" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.65"/>
+    <rect x="300" y="70" width="136" height="22" rx="11" fill="#0B2239" stroke="#1D4E75" stroke-width="1"/>
+    <text class="sans tb-pill" x="368" y="84.5">TRUST BOUNDARY</text>
 
-    <rect x="36" y="324" width="126" height="34" rx="6" fill="#151D29" stroke="#2D3B50" stroke-width="1"/>
-    <text class="mono muted-c" x="99" y="339" font-size="9.5">UA + Sec-CH-UA</text>
-    <text class="sans muted-c" x="99" y="352" font-size="9.3">Request Headers</text>
+    <!-- Zone: Trusted Runtime -->
+    <text class="sans zone-lbl-acc" x="452" y="85">VEILBREAK GATE</text>
+    <text class="sans zone-sub" x="720" y="85">Proxy / Express</text>
+    <rect x="448" y="98" width="276" height="382" rx="16" fill="#0C1829" stroke="#1D4265" stroke-width="1.2"/>
+
+    <!-- Zone: Outcomes & Upstream -->
+    <text class="sans zone-lbl" x="772" y="85">OUTCOME &amp; UPSTREAM</text>
+    <text class="sans zone-sub" x="1034" y="85">Response / App</text>
+    <rect x="768" y="98" width="268" height="382" rx="16" fill="#0E131D" stroke="#1E293B" stroke-width="1.1"/>
   </g>
 
-  <!-- CONNECTOR 1 -> 2 (54px channel) -->
-  <line class="edge-acc" x1="176" y1="274" x2="224" y2="274" marker-end="url(#vb-acc-dark)"/>
-  <text class="mono-c" x="201" y="262">gate.js</text>
-
-  <!-- DUAL-STAGE CLIENT ENGINE -->
-  <g id="vb-col2">
-    <rect x="230" y="96" width="260" height="356" rx="11" fill="#101620" stroke="#233044" stroke-width="1.15"/>
-    <text class="sans col-hdr" x="244" y="125.5">DUAL-STAGE CLIENT ENGINE</text>
-    <line x1="244" y1="142" x2="476" y2="142" stroke="#1D2838" stroke-width="1"/>
-
-    <!-- Stage 1 Subcard -->
-    <rect x="244" y="158" width="232" height="122" rx="8" fill="#151D29" stroke="#2D3B50" stroke-width="1.1"/>
-    <text class="sans card-ttl" x="256" y="180">Stage 1 · 20 Browser Probes</text>
-    <text class="sans body" x="256" y="200">Canvas2D · WebGL · Audio · Rect</text>
-    <text class="sans body" x="256" y="218">OS Fonts · Viewport · CDP · Engine</text>
-    <rect x="256" y="234" width="162" height="20" rx="5" fill="#0C2C42" stroke="#25709C" stroke-width="0.8"/>
-    <text class="mono pill-txt" x="337" y="247">FRESH IFRAME + WORKER</text>
-    <text class="sans muted" x="256" y="270">&lt; 20 ms median · zero interaction</text>
-
-    <!-- Vertical transition arrow -->
-    <line class="edge" x1="360" y1="280" x2="360" y2="306" marker-end="url(#vb-edge-dark)"/>
-
-    <!-- Stage 2 Subcard -->
-    <rect x="244" y="312" width="232" height="122" rx="8" fill="#151D29" stroke="#2D3B50" stroke-width="1.1"/>
-    <text class="sans card-ttl" x="256" y="334">Stage 2 · Click Kinematics</text>
-    <text class="sans body" x="256" y="354">isTrusted · Pointer Path · Dwell</text>
-    <text class="sans body" x="256" y="372">Center-Hit · Keyboard Exempt</text>
-    <rect x="256" y="388" width="164" height="20" rx="5" fill="#1B2638" stroke="#2E3E56" stroke-width="0.8"/>
-    <text class="mono tag-txt" x="338" y="401">&lt;veil-break&gt; SHADOW DOM</text>
-    <text class="sans muted" x="256" y="424">Catches headed CDP / teleport clicks</text>
+  <!-- Wires & Flow Labels -->
+  <g>
+    <!-- Row 1 Wires -->
+    <line x1="274" y1="152" x2="462" y2="152" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-a" d="M 274 152 H 462" pathLength="100" style="animation-delay:0.00s"/>
+    <rect x="300" y="140" width="136" height="24" rx="12" fill="#0B1422" stroke="#1E496E" stroke-width="1.05"/>
+    <text class="sans wire-pill" x="368" y="156" fill="#7DD3FC">GET /ticket</text>
+    <line x1="710" y1="152" x2="782" y2="152" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-a" d="M 710 152 H 782" pathLength="100" style="animation-delay:0.60s"/>
+    <!-- Row 2 Wires -->
+    <line x1="274" y1="244" x2="462" y2="244" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-ok" d="M 274 244 H 462" pathLength="100" style="animation-delay:0.35s"/>
+    <rect x="300" y="232" width="136" height="24" rx="12" fill="#0B1422" stroke="#165745" stroke-width="1.05"/>
+    <text class="sans wire-pill" x="368" y="248" fill="#6EE7B7">VB_ATTEST_V2</text>
+    <line x1="710" y1="244" x2="782" y2="244" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-ok" d="M 710 244 H 782" pathLength="100" style="animation-delay:0.95s"/>
+    <!-- Row 3 Wires -->
+    <line x1="274" y1="336" x2="462" y2="336" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-a" d="M 274 336 H 462" pathLength="100" style="animation-delay:0.70s"/>
+    <rect x="300" y="324" width="136" height="24" rx="12" fill="#0B1422" stroke="#1E496E" stroke-width="1.05"/>
+    <text class="sans wire-pill" x="368" y="340" fill="#7DD3FC">Headers / HS v3·v4</text>
+    <line x1="710" y1="336" x2="782" y2="336" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-a" d="M 710 336 H 782" pathLength="100" style="animation-delay:1.30s"/>
+    <!-- Row 4 Wires -->
+    <line x1="274" y1="428" x2="462" y2="428" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-deny" d="M 274 428 H 462" pathLength="100" style="animation-delay:1.05s"/>
+    <rect x="300" y="416" width="136" height="24" rx="12" fill="#0B1422" stroke="#6E242E" stroke-width="1.05"/>
+    <text class="sans wire-pill" x="368" y="432" fill="#FCA5A5">Bot UA / bad attest</text>
+    <line x1="710" y1="428" x2="782" y2="428" stroke="#2A364B" stroke-width="1.5"/>
+    <path class="beam-deny" d="M 710 428 H 782" pathLength="100" style="animation-delay:1.65s"/>
   </g>
 
-  <!-- CONNECTOR 2 -> 3 (90px channel) -->
-  <line class="edge-acc" x1="490" y1="274" x2="574" y2="274" marker-end="url(#vb-acc-dark)"/>
-  <text class="mono-c" x="533" y="261">VB_ATTEST_V2</text>
-  <text class="sans muted-c" x="533" y="291">IP/UA + PoW</text>
-
-  <!-- SERVER VERIFIER GATE -->
-  <g id="vb-col3">
-    <rect x="580" y="138" width="180" height="272" rx="11" fill="#102232" stroke="#2B77A3" stroke-width="1.25"/>
-    <text class="sans col-hdr" x="594" y="167.5">SERVER GATE</text>
-    <line x1="594" y1="184" x2="746" y2="184" stroke="#1D2838" stroke-width="1"/>
-
-    <text class="sans card-ttl" x="594" y="208">VeilBreak Verifier</text>
-    <text class="sans body" x="594" y="228">Node Proxy / Express</text>
-    <text class="sans body" x="594" y="245">Unified ProxySnare Bridge</text>
-
-    <rect x="594" y="264" width="152" height="22" rx="5" fill="#0C2C42" stroke="#25709C" stroke-width="0.8"/>
-    <text class="mono pill-txt" x="670" y="278.5">1-USE TICKET + POW</text>
-
-    <rect x="594" y="300" width="152" height="92" rx="7" fill="#151D29" stroke="#2D3B50" stroke-width="1"/>
-    <text class="sans" x="606" y="320" font-size="10.4" font-weight="700" fill="#F0F6FC">Server Cross-Checks</text>
-    <text class="sans muted" x="606" y="338">· IP/UA + PoW + path</text>
-    <text class="sans muted" x="606" y="354">· Fetch Meta &amp; UA</text>
-    <text class="sans muted" x="606" y="370">· Strict &gt;=2 · Bal &gt;=4</text>
-  </g>
-
-  <!-- DECISION FORK (3 -> 4) -->
-  <path class="edge-ok" d="M 760,236 C 782,236 778,195 796,195" marker-end="url(#vb-ok-dark)"/>
-  <path class="edge-deny" d="M 760,312 C 782,312 778,353 796,353" marker-end="url(#vb-deny-dark)"/>
-
-  <!-- STAGE 04: ALLOW & DENY OUTCOMES (156px wide) -->
-  <g id="vb-col4">
-    <rect x="802" y="138" width="156" height="114" rx="9" fill="#0E1D1B" stroke="#225E4C" stroke-width="1.2"/>
-    <g clip-path="url(#vb-clip-ok-dark)">
-      <rect x="802" y="138" width="4" height="114" fill="#34D399"/>
+  <!-- Cards -->
+  <g>
+    <!-- Row 1 Cards -->
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="38" y="116" width="236" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="50" y="134" width="36" height="36" rx="9" fill="#1B2436"/>
+    <g transform="translate(58.64 142.64) scale(0.7800)" fill="none" stroke="#CBD5E1" color="#CBD5E1" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M3.5 9.2h17"/><circle cx="6.8" cy="6.9" r="0.7" fill="currentColor" stroke="none"/><circle cx="9.4" cy="6.9" r="0.7" fill="currentColor" stroke="none"/></g>
+      <text class="sans card-title" x="98" y="148">Browser Gate</text>
+      <text class="sans card-sub" x="98" y="167">gate.js &amp; &lt;veil-break&gt;</text>
     </g>
-    <text class="mono ok-t" x="818" y="166">HTTP 200 OK</text>
-    <text class="sans body" x="818" y="190">Upstream App / API</text>
-    <text class="sans muted" x="818" y="210">Desktop Chrome &amp;</text>
-    <text class="sans muted" x="818" y="226">Firefox controls pass</text>
-
-    <rect x="802" y="296" width="156" height="114" rx="9" fill="#221216" stroke="#7F2B34" stroke-width="1.2"/>
-    <g clip-path="url(#vb-clip-dn-dark)">
-      <rect x="802" y="296" width="4" height="114" fill="#F87171"/>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="462" y="116" width="248" height="72" rx="13" fill="#112036" stroke="#224C73" stroke-width="1.15"/>
+    <rect x="474" y="134" width="36" height="36" rx="9" fill="#0D243A"/>
+    <g transform="translate(482.64 142.64) scale(0.7800)" fill="none" stroke="#38BDF8" color="#38BDF8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="3.6"/><path d="M12.1 12h8.4M17.5 12v3M20 12v2.2"/></g>
+      <text class="sans card-title" x="522" y="148">Ticket Issuer</text>
+      <text class="sans card-sub" x="522" y="167">1-use UA/IP + PoW chal</text>
     </g>
-    <text class="mono dn-t" x="818" y="324">HTTP 403</text>
-    <text class="mono" x="818" y="346" font-size="10" font-weight="700" fill="#FECACA">VEILBREAK_DENIED</text>
-    <text class="sans muted" x="818" y="368">Score &gt;= threshold</text>
-    <text class="sans muted" x="818" y="384">or invalid ticket</text>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="782" y="116" width="240" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="794" y="134" width="36" height="36" rx="9" fill="#0D243A"/>
+    <g transform="translate(802.64 142.64) scale(0.7800)" fill="none" stroke="#38BDF8" color="#38BDF8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5v4.8l3.2 2"/></g>
+      <text class="sans card-title" x="842" y="148">Ticket → Client</text>
+      <text class="sans card-sub" x="842" y="167">Client solves PoW (1–2 ms)</text>
+    </g>
+    <!-- Row 2 Cards -->
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="38" y="208" width="236" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="50" y="226" width="36" height="36" rx="9" fill="#1B2436"/>
+    <g transform="translate(58.64 234.64) scale(0.7800)" fill="none" stroke="#CBD5E1" color="#CBD5E1" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 12s3.5-6 9.2-6 9.2 6 9.2 6-3.5 6-9.2 6-9.2-6-9.2-6Z"/><circle cx="12" cy="12" r="2.7"/></g>
+      <text class="sans card-title" x="98" y="240">20 Checks &amp; Clicks</text>
+      <text class="sans card-sub" x="98" y="259">Canvas, WebGL (~20 ms)</text>
+    </g>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="462" y="208" width="248" height="72" rx="13" fill="#112036" stroke="#224C73" stroke-width="1.15"/>
+    <rect x="474" y="226" width="36" height="36" rx="9" fill="#0D243A"/>
+    <g transform="translate(482.64 234.64) scale(0.7800)" fill="none" stroke="#38BDF8" color="#38BDF8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="6" rx="1.8"/><rect x="3.5" y="13.5" width="17" height="6" rx="1.8"/><circle cx="7.5" cy="7.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="7.5" cy="16.5" r="0.9" fill="currentColor" stroke="none"/></g>
+      <text class="sans card-title" x="522" y="240">Score Verifier</text>
+      <text class="sans card-sub" x="522" y="259">Pass &lt; 2 strict · &lt; 4 bal</text>
+    </g>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="782" y="208" width="240" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="794" y="226" width="36" height="36" rx="9" fill="#0B2922"/>
+    <g transform="translate(802.64 234.64) scale(0.7800)" fill="none" stroke="#34D399" color="#34D399" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m8.6 12.2 2.3 2.3 4.6-4.8"/></g>
+      <text class="sans card-title" x="842" y="240">Your App &amp; API</text>
+      <text class="sans card-sub" x="842" y="259">Fwd + opt. VB_VERIFIED_V1</text>
+    </g>
+    <!-- Row 3 Cards -->
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="38" y="300" width="236" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="50" y="318" width="36" height="36" rx="9" fill="#1B2436"/>
+    <g transform="translate(58.64 326.64) scale(0.7800)" fill="none" stroke="#CBD5E1" color="#CBD5E1" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.6"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4"/></g>
+      <text class="sans card-title" x="98" y="332">HTTP &amp; Unified</text>
+      <text class="sans card-sub" x="98" y="351">Sec-Fetch · VB_HS_V3/V4</text>
+    </g>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="462" y="300" width="248" height="72" rx="13" fill="#112036" stroke="#224C73" stroke-width="1.15"/>
+    <rect x="474" y="318" width="36" height="36" rx="9" fill="#0D243A"/>
+    <g transform="translate(482.64 326.64) scale(0.7800)" fill="none" stroke="#38BDF8" color="#38BDF8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19 6v5.4c0 4.5-3 7.9-7 9.3-4-1.4-7-4.8-7-9.3V6l7-2.8Z"/><path d="m9 12 2 2 4-4"/></g>
+      <text class="sans card-title" x="522" y="332">Header &amp; HS Gate</text>
+      <text class="sans card-sub" x="522" y="351">Sec-Fetch, CL/TE &amp; HS</text>
+    </g>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="782" y="300" width="240" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="794" y="318" width="36" height="36" rx="9" fill="#0D243A"/>
+    <g transform="translate(802.64 326.64) scale(0.7800)" fill="none" stroke="#38BDF8" color="#38BDF8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5Z"/><path d="M3.5 12.2 12 16.7 20.5 12.2"/><path d="M3.5 16.4 12 20.9 20.5 16.4"/></g>
+      <text class="sans card-title" x="842" y="332">Gate / Unified OK</text>
+      <text class="sans card-sub" x="842" y="351">Allows app or ProxySnare</text>
+    </g>
+    <!-- Row 4 Cards -->
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="38" y="392" width="236" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="50" y="410" width="36" height="36" rx="9" fill="#1B2436"/>
+    <g transform="translate(58.64 418.64) scale(0.7800)" fill="none" stroke="#CBD5E1" color="#CBD5E1" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 14.5h4"/></g>
+      <text class="sans card-title" x="98" y="424">Headless &amp; Stealth</text>
+      <text class="sans card-sub" x="98" y="443">Scrapers, CDP &amp; forks</text>
+    </g>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="462" y="392" width="248" height="72" rx="13" fill="#112036" stroke="#224C73" stroke-width="1.15"/>
+    <rect x="474" y="410" width="36" height="36" rx="9" fill="#0D243A"/>
+    <g transform="translate(482.64 418.64) scale(0.7800)" fill="none" stroke="#38BDF8" color="#38BDF8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M4.5 12h15M4.5 17h15"/><circle cx="9" cy="7" r="2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="10.5" cy="17" r="2" fill="currentColor" stroke="none"/></g>
+      <text class="sans card-title" x="522" y="424">Scorer &amp; Ban Guard</text>
+      <text class="sans card-sub" x="522" y="443">Block ≥ 2/4 · 5 presets</text>
+    </g>
+    <g filter="url(#vba-dark-shadow)">
+      <rect x="782" y="392" width="240" height="72" rx="13" fill="#131926" stroke="#232F43" stroke-width="1.05"/>
+    <rect x="794" y="410" width="36" height="36" rx="9" fill="#2B141A"/>
+    <g transform="translate(802.64 418.64) scale(0.7800)" fill="none" stroke="#F87171" color="#F87171" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19 6v5.4c0 4.5-3 7.9-7 9.3-4-1.4-7-4.8-7-9.3V6l7-2.8Z"/><path d="m9.5 9.5 5 5m0-5-5 5"/></g>
+      <text class="sans card-title" x="842" y="424">403 Deny / 429 Ban</text>
+      <text class="sans card-sub" x="842" y="443">IP + /24 &amp; /48 (0600)</text>
+    </g>
+  </g>
+
+  <!-- Ringed Entry Ports (drawn above cards so never sliced) -->
+  <g>
+    <circle cx="462" cy="152" r="3.4" fill="#38BDF8" stroke="#112036" stroke-width="2"/>
+    <circle cx="782" cy="152" r="3.4" fill="#38BDF8" stroke="#131926" stroke-width="2"/>
+    <circle cx="462" cy="244" r="3.4" fill="#34D399" stroke="#112036" stroke-width="2"/>
+    <circle cx="782" cy="244" r="3.4" fill="#34D399" stroke="#131926" stroke-width="2"/>
+    <circle cx="462" cy="336" r="3.4" fill="#38BDF8" stroke="#112036" stroke-width="2"/>
+    <circle cx="782" cy="336" r="3.4" fill="#38BDF8" stroke="#131926" stroke-width="2"/>
+    <circle cx="462" cy="428" r="3.4" fill="#F87171" stroke="#112036" stroke-width="2"/>
+    <circle cx="782" cy="428" r="3.4" fill="#F87171" stroke="#131926" stroke-width="2"/>
+  </g>
+
+  <!-- Footer Legend -->
+  <g>
+    <circle cx="32" cy="518" r="3.6" fill="#38BDF8"/>
+    <text class="sans foot-txt" x="44" y="522">Ticket, header &amp; unified checks</text>
+
+    <circle cx="272" cy="518" r="3.6" fill="#34D399"/>
+    <text class="sans foot-txt" x="284" y="522">Verified human pass</text>
+
+    <circle cx="444" cy="518" r="3.6" fill="#F87171"/>
+    <text class="sans foot-txt" x="456" y="522">403 / 429 block &amp; repeat IP ban</text>
+
+    <text class="sans foot-end" x="1034" y="522">Pairs with VibeSlayer &amp; ProxySnare</text>
   </g>
 </svg>
