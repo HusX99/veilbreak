@@ -217,7 +217,7 @@ Because browser checks run in client JavaScript, a dedicated attacker who revers
 
 ### Deployment notes
 
-- **Direct middleware & multi-worker scaling:** Unlike `protect`, `createVeilBreakMiddleware` does not auto-inject HTML; add `<script src="/__veilbreak/gate.js"></script>` to your templates. Across multiple Node workers, pass an async `store` adapter (`{ get, set, take, delete }`, such as Redis) or enable sticky sessions.
+- **Multi-worker scaling:** Across multiple Node workers, pass an async `store` adapter (`{ get, set, take, delete }`, such as Redis) or enable sticky sessions (for Express middleware HTML `<script>` setup, see [Beginner's Guide](./getting-started-beginners.md#3-express-middleware-and-veil-break-web-component)).
 - **`<veil-break>` Web Component:** Dispatches `veilbreak-allowed` and `veilbreak-denied` CustomEvents. Child elements inside `<veil-break>` still appear in the raw HTML before JavaScript runs, so keep confidential data behind protected `/api/*` routes.
 
 Modular subpath imports (with bundled `.d.ts` types): `veilbreak/presets`, `veilbreak/probes`, `veilbreak/middleware`, `veilbreak/browser-sdk`, `veilbreak/rate-limit`, and `veilbreak/nl`.

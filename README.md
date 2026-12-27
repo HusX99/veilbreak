@@ -50,24 +50,21 @@ Modern scrapers and **vibe reverse engineering** agents (such as [`reverse-engin
 
 </summary>
 
-Requires **Node.js 20+** and installs with **zero external dependencies**.
+Launch the local interactive playground (Node.js 20+):
 
 ```bash
-# Launch the interactive local playground
-npx veilbreak demo --port 8089
+npx veilbreak demo --port "8089"
 ```
 
-Open `http://127.0.0.1:8089/__veilbreak/playground` in a regular browser with DevTools closed (or pass `--allow-devtools` while inspecting).
+Open `http://127.0.0.1:8089/__veilbreak/playground` with DevTools closed (or pass `--allow-devtools` while inspecting).
 
-Put VeilBreak in front of any existing backend app (automatically injects the browser gate into HTML pages):
+Or drop VeilBreak in front of an existing backend:
 
 ```bash
-npx veilbreak protect --target "http://127.0.0.1:3000" --port 8080 --mode "balanced"
+npx veilbreak protect --target "http://127.0.0.1:3000" --port "8080" --mode "balanced"
 ```
 
-> **Tip:** Preview a configuration in plain English without starting a server: `npx veilbreak explain "block stealth browsers on http://localhost:3000 on port 8080"`.
-
-Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Scoop, AUR, or signed upstream headers (`X-VeilBreak-Verified`)? See [Beginner's Guide](docs/getting-started-beginners.md) and [Packaging Guide](docs/PACKAGING.md).
+> **Tip:** Preview a command in plain English without starting a server: `npx veilbreak explain "block stealth browsers on http://localhost:3000 on port 8080"`.
 
 </details>
 
@@ -86,11 +83,6 @@ Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Sco
   </picture>
 </p>
 
-- **Silent for humans:** No CAPTCHAs, puzzles, or interstitial screens—built to respect Brave Shields, Safari, mobile roaming, keyboard navigation, and screen readers.
-- **20 cross-engine browser checks:** Catches headless clouds, stealth plugins, active remote debuggers, and patched anti-detect browsers across passive probes and click behavior.
-- **Drop-in deployment:** Run as a zero-code reverse proxy in front of any backend, mount as Express middleware, or gate a single widget with `<veil-break>`.
-- **Escalating IP and subnet bans:** Five ban-escalation levels (`relaxed` to `fortress`) persist repeat-offender lockouts to disk across restarts.
-
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-dark.svg" />
@@ -98,6 +90,8 @@ Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Sco
     <img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/veilbreak-arch-light.svg" alt="VeilBreak Architecture: untrusted browsers cross the trust boundary into VeilBreak Gate, which issues single-use PoW tickets back to clients, verifies 20 browser checks, click physics, request headers, and unified VB_HS_V3/V4 proofs, forwards real users to upstream apps with optional VB_VERIFIED_V1 HMAC, and blocks bots with 403 denies or 429 IP and /24 /48 lockouts" width="100%" />
   </picture>
 </p>
+
+Zero CAPTCHAs or interstitials: Brave Shields, Safari, mobile roaming, keyboard navigation, and screen readers pass silently by design.
 
 </details>
 
@@ -116,6 +110,8 @@ Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Sco
 | **`paranoid`** | Maximum hardening | Heavier 14-bit proof-of-work challenge, immediate debugger block, and headless virtual-GPU denial |
 | **`off`** | Local tests | Turns all checks off |
 
+See [Mode presets and HTTP status codes](docs/invariants-and-threat-model.md#1-mode-presets-and-http-status-codes) for full thresholds, PoW bits, and IP-binding defaults.
+
 </details>
 
 <details>
@@ -127,7 +123,7 @@ Need Express middleware, the `<veil-break>` Web Component, Docker, Homebrew, Sco
 
 ### Live `reverse-engineer-anything` (REA) capture test (`v2.6.1`, `strict` mode, `rea-agents` v6.9.0, 2026-12-27)
 
-Tested against a local web app serving a protected JSON API (`strict` blocks at score `>= 2`):
+Tested against a local web app serving a protected JSON API:
 
 | Attack Vector | Unprotected App | With VeilBreak (`strict`) | Secrets Leaked |
 | :--- | :--- | :--- | :-: |
@@ -140,7 +136,7 @@ Tested against a local web app serving a protected JSON API (`strict` blocks at 
 - **Clean desktop browsers:** **`2 / 2` allowed** (`0` false positives; `10.1 ms` Chrome, `53.0 ms` Firefox)
 - **Automated & stealth engines (Playwright, Puppeteer, CloakBrowser, Camoufox, Patchright, Rebrowser, Nodriver, SeleniumBase, `curl`):** **`15 / 17` blocked passively** (`19.7 ms` median across 14 JS-evaluated runs), **`17 / 17` blocked with click checks**
 
-*Honest boundary: both benchmarks above ran in **`strict` mode** (`threshold >= 2`). In **`balanced` mode** (`threshold >= 4`), open-DevTools checks score `+1` so developer tools stay usable, passive click-teleport penalties are off, and single-signal headed forks (like Patchright/Rebrowser at score `2`) are not blocked passively—use `strict` when blocking stealth or remote-debugger capture.*
+*Honest boundary: both benchmarks above ran in **`strict` mode**. In **`balanced` mode**, open-DevTools checks score `+1` so developer tools stay usable, passive click-teleport penalties are off, and single-signal headed forks (like Patchright/Rebrowser at score `2`) are not blocked passively—use `strict` when blocking stealth or remote-debugger capture.*
 
 Full signal tables, `strict` vs `balanced` reconciliation, and reproduction steps live in [`docs/invariants-and-threat-model.md`](docs/invariants-and-threat-model.md).
 
@@ -169,7 +165,7 @@ Use VeilBreak standalone, or pair it with [VibeSlayer](https://github.com/HusX99
 Install the VeilBreak skill for Claude Code, Cursor, Codex, Copilot, or Antigravity:
 
 ```bash
-npx skills add HusX99/veilbreak
+npx skills add "HusX99/veilbreak"
 ```
 
 [View on skills.sh](https://skills.sh/husx99/veilbreak/veilbreak) &nbsp;&bull;&nbsp; [Skill Source](skills/veilbreak/SKILL.md) &nbsp;&bull;&nbsp; Optional read-only MCP server: [Packaging Guide](docs/PACKAGING.md#rust-mcp-server-veilbreak-mcp)

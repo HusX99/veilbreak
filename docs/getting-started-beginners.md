@@ -6,12 +6,7 @@ You do not need to memorize flags to protect an app with VeilBreak. Describe wha
 
 ## 1. Plain-English CLI recipes
 
-Requires Node.js 20+ (zero external dependencies):
-
 ```bash
-# Preview safely without starting anything
-npx veilbreak explain "block stealth browsers on http://localhost:3000 on port 8080"
-
 # Protect a public site in balanced mode (mobile, Brave, and DevTools safe)
 npx veilbreak ask "protect http://localhost:3000 on port 8080 in balanced mode"
 
@@ -24,17 +19,11 @@ npx veilbreak ask "block stealth browsers on http://localhost:3000 on port 8080 
 
 When run as a reverse proxy (`protect`), VeilBreak injects `/__veilbreak/gate.js` into HTML responses (including compressed HTML) and wraps `window.fetch()` and async `XMLHttpRequest` (Axios, jQuery, HTMX, Angular `HttpClient`) automatically.
 
-## 2. Try the interactive playground
+## 2. Verify detections in the playground
 
-1. Start the demo server:
-
-   ```bash
-   npx veilbreak demo --port 8089 --mode strict
-   ```
-
-   *(Pass `--allow-devtools`—or `--no-anti-cdp` to disable active Chrome DevTools Protocol checks—if you want to keep browser DevTools open while testing.)*
-2. Open `http://127.0.0.1:8089/__veilbreak/playground` in regular Chrome or Firefox (with DevTools closed). All 20 checks should show `CLEAN` (`score = 0`), `<veil-break>` mounts cleanly, and **Verify Protected Action** returns `200 OK`.
-3. Try `curl "http://127.0.0.1:8089/api/secret"` or visit the same URL with Playwright or Puppeteer to see the triggered signals and `403` response in real time.
+1. Start the playground from the [README Quickstart](../README.md#quickstart) (adding `--mode "strict"` to exercise active CDP checks, or `--allow-devtools` / `--no-anti-cdp` to keep DevTools open while testing).
+2. Open `http://127.0.0.1:8089/__veilbreak/playground` in regular Chrome or Firefox (DevTools closed). All 20 checks should show `CLEAN` (`score = 0`), `<veil-break>` mounts cleanly, and **Verify Protected Action** returns `200 OK`.
+3. Run `curl "http://127.0.0.1:8089/api/secret"` or open the URL in Playwright/Puppeteer to watch the triggered signals and `403` response live.
 
 ## 3. Express middleware and `<veil-break>` Web Component
 
@@ -79,9 +68,9 @@ For signed upstream handoff (`X-VeilBreak-Verified`) when running `veilbreak pro
 ## 5. Safe production rollout checklist
 
 1. **Start in `monitor` mode:** Inspect `onDetect` logs before switching to `balanced` (recommended default for public sites) or `strict`.
-2. **Disable dev diagnostics and set ban escalation:** Pass `--hardness hardened` (escalating repeat-offender bans from `relaxed` to `fortress`) plus `--no-playground --no-debug-headers` on the CLI (or set `enablePlayground: false` and `exposeDebugHeaders: false` in middleware).
+2. **Disable dev diagnostics and set ban escalation:** Pass `--hardness hardened` (see [Ban strictness presets](./invariants-and-threat-model.md#2-ban-strictness-presets---hardness)) plus `--no-playground --no-debug-headers` on the CLI (or set `enablePlayground: false` and `exposeDebugHeaders: false` in middleware).
 3. **Configure `--trust-proxy` behind a reverse proxy:** Pass your proxy IP or IP range in CIDR notation (for example `127.0.0.1,10.0.0.0/8`) so ban lists apply to real client IPs rather than your proxy.
-4. **Persist bans to disk:** Pass `--ban-file /var/lib/veilbreak/bans.json` (or `trialRateLimit: { persistPath }` in middleware) inside a writable service directory so lockouts survive restarts.
+4. **Persist bans & scale cleanly:** Pass `--ban-file /var/lib/veilbreak/bans.json` (or `trialRateLimit: { persistPath }` in middleware) so lockouts survive restarts; for multi-worker deployments see [Deployment notes](./invariants-and-threat-model.md#deployment-notes).
 5. **Pair with replay defense and server-side auth:** Use [ProxySnare](https://github.com/HusX99/proxysnare) to stop request replay and tampering, and keep sensitive business rules behind server-side authorization.
 
 To run unit tests or reproduce the multi-browser benchmark from a source checkout, see [Browser Checks & Threat Model](./invariants-and-threat-model.md#reproducing-tests-and-benchmarks).
