@@ -11,10 +11,10 @@
 <p><strong>Zero-dependency browser integrity gate that blocks Playwright, Puppeteer, Firecrawl, and stealth browsers.</strong></p>
 
 <p>
-  <a href="https://github.com/HusX99/veilbreak/releases"><img src="https://img.shields.io/github/v/release/HusX99/veilbreak?style=for-the-badge&color=0284c7&label=Release" alt="Release" /></a>
-  <a href="https://github.com/HusX99/veilbreak/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HusX99/veilbreak/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI" /></a>
-  <a href="#quickstart"><img src="https://img.shields.io/badge/Dependencies-0-0f766e?style=for-the-badge" alt="0 Dependencies" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/HusX99/veilbreak?style=for-the-badge&color=334155&label=License" alt="Apache-2.0 License" /></a>
+  <a href="https://github.com/HusX99/veilbreak/releases"><img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/badges/version.svg" alt="Release" /></a>
+  <a href="https://github.com/HusX99/veilbreak/actions/workflows/ci.yml"><img src="https://github.com/HusX99/veilbreak/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="#quickstart"><img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/badges/deps.svg" alt="0 Dependencies" /></a>
+  <a href="LICENSE"><img src="https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/badges/license.svg" alt="Apache-2.0 License" /></a>
 </p>
 
 <p>

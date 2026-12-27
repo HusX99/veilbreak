@@ -412,12 +412,24 @@ test("npm tarball excludes assets/, CI allowlists reject assets/, and README use
 
   const readme = read("README.md");
   assert.doesNotMatch(readme, /\b(?:src|srcset)=["'](?:\.\/)?assets\//, "README.md must not use relative assets/ image URLs");
+  assert.doesNotMatch(readme, /img\.shields\.io/i, "README.md must not rely on external img.shields.io badges");
+  assert.ok(
+    readme.includes("https://github.com/HusX99/veilbreak/actions/workflows/ci.yml/badge.svg?branch=main"),
+    "README.md must use native GitHub Actions CI badge"
+  );
   for (const asset of [
     "veilbreak-hero-dark.svg",
     "veilbreak-hero-light.svg",
     "veilbreak-arch-dark.svg",
     "veilbreak-arch-light.svg",
+    "badges/version.svg",
+    "badges/deps.svg",
+    "badges/license.svg",
   ]) {
+    assert.ok(
+      fs.existsSync(path.join(ROOT, "assets", asset)),
+      `Missing repository asset assets/${asset}`
+    );
     assert.ok(
       readme.includes(`https://raw.githubusercontent.com/HusX99/veilbreak/main/assets/${asset}`),
       `README.md must reference absolute raw GitHub URL for ${asset}`
