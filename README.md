@@ -37,7 +37,7 @@
 
 </summary>
 
-Modern scrapers and **vibe reverse engineering** agents (such as [`reverse-engineer-anything`](https://github.com/morluto/rea)) no longer just curl your HTML—they launch automated browsers or attach a remote debugger to a real Chrome window to copy your site and live API responses. Traditional defenses either miss stealth tools or throw annoying CAPTCHAs and popups at legitimate visitors.
+Modern scrapers and **vibe reverse engineering** agents (such as [`reverse-engineer-anything`](https://github.com/morluto/rea)) no longer just fetch raw HTML—they launch automated or stealth browsers (such as Playwright, Puppeteer, or anti-detect forks) or attach a remote debugger to a real browser window to copy your site and live API responses. Traditional defenses either miss stealth tools or throw annoying CAPTCHAs and popups at legitimate visitors.
 
 **Think of VeilBreak as a silent bouncer who watches how guests walk instead of demanding a puzzle.** In ~20 ms, it checks whether a visitor is a genuine browser or an automated imitation. Real visitors on Chrome, Firefox, Safari, Brave, mobile devices, and screen readers walk straight in with zero popups, while automated scrapers and remote-controlled browsers receive a `403`.
 
