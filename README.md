@@ -162,13 +162,14 @@ Use VeilBreak standalone, or pair it with [VibeSlayer](https://github.com/HusX99
 
 </summary>
 
-Install the VeilBreak skill for Claude Code, Cursor, Codex, Copilot, or Antigravity:
+Install the modular VeilBreak skills (`veilbreak`, `veilbreak-protect`, `veilbreak-mcp-triage`) for Claude Code, Cursor, Codex, Copilot, or Antigravity:
 
 ```bash
+# Install all modular skills (or pick one with --skill "veilbreak-protect")
 npx skills add "HusX99/veilbreak"
 ```
 
-[View on skills.sh](https://skills.sh/husx99/veilbreak/veilbreak) &nbsp;&bull;&nbsp; [Skill Source](skills/veilbreak/SKILL.md) &nbsp;&bull;&nbsp; Optional read-only MCP server: [Packaging Guide](docs/PACKAGING.md#rust-mcp-server-veilbreak-mcp)
+[View on skills.sh](https://skills.sh/husx99/veilbreak/veilbreak) &nbsp;&bull;&nbsp; [Skills Source](skills/veilbreak/SKILL.md) &nbsp;&bull;&nbsp; Optional read-only MCP server: [Packaging Guide](docs/PACKAGING.md#rust-mcp-server-veilbreak-mcp)
 
 </details>
 
