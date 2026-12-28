@@ -151,7 +151,7 @@ Full signal tables, `strict` vs `balanced` reconciliation, and reproduction step
 
 </summary>
 
-Use VeilBreak standalone, or pair it with [VibeSlayer](https://github.com/HusX99/vibe-slayer) (encrypts shipped apps, models, and files at rest) and [ProxySnare](https://github.com/HusX99/proxysnare) (stops API replay and request tampering).
+Use VeilBreak standalone, or pair it with [VibeSlayer](https://github.com/HusX99/VibeSlayer) (encrypts shipped apps, models, and files at rest) and [ProxySnare](https://github.com/HusX99/proxysnare) (stops API replay and request tampering).
 
 </details>
 
