@@ -2325,17 +2325,30 @@ test("49. Pass-18 audit regressions (timer fail, wire method, cross-realm Reques
     assert.deepEqual(new Uint8Array(await fetchSentBlob.arrayBuffer()), payloadBytes, "Pass-18 #7: Fetch Blob bytes MUST be preserved");
 
     let xhrSentBlob = null;
+    let resolveInnerSend;
+    const innerSent = new Promise((r) => { resolveInnerSend = r; });
     const envXhr = makeEnv18({
       BlobCtor: LocalRealmBlob,
       onInnerSend(rec) {
         xhrSentBlob = rec.body;
+        resolveInnerSend();
         return new Response("ok", { status: 200 });
       },
     });
     const x = new envXhr.ctx.XMLHttpRequest();
     x.open("POST", "/api/blob-xhr");
     x.send(foreignBlob);
-    await new Promise((r) => setTimeout(r, 25));
+    let timer;
+    try {
+      await Promise.race([
+        innerSent,
+        new Promise((_, rej) => {
+          timer = setTimeout(() => rej(new Error("Timed out waiting for XHR inner send")), 2000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
     assert.equal(envXhr.innerLog.length, 1);
     assert.equal(xhrSentBlob, foreignBlob, "Pass-18 #7: Protected XHR MUST retain original cross-realm Blob (not '[object Blob]')");
     assert.equal(xhrSentBlob.type, "application/octet-stream", "Pass-18 #7: XHR Blob MIME type MUST be preserved");
