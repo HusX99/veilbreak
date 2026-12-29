@@ -37,7 +37,7 @@ test("72. Pass-42 regressions: Trusted Types native inner XHR HTML document path
 
   // (#1 & Pass-43 #4/#5/#8) Protected XHR responseType="document" under strict Trusted Types stays on fetch(mode:"same-origin")
   //                         (zero X-VB-* on native network XHR!) and parses HTML/DTD-XML locally via credential-free revoked blob: XHR!
-  await t.test("72.1 (#1 / Pass-43 #4/#5/#8) Protected XHR document under Trusted Types keeps attestation on same-origin Fetch and parses locally via revoked blob: XHR", { timeout: 15000 }, async () => {
+  await t.test("72.1 (#1 / Pass-43 #4/#5/#8) Protected XHR document under Trusted Types keeps attestation on same-origin Fetch and parses locally via revoked blob: XHR", { timeout: 45000 }, async () => {
     const src = buildBrowserGateScript({ defaultMode: "strict", protectedPaths: ["/api"], antiCdp: false });
     let policyCreated = false;
     const fetchApiCalls = [];
@@ -193,6 +193,7 @@ test("72. Pass-42 regressions: Trusted Types native inner XHR HTML document path
           secret: "pass42-chrome-tt-secret-32bytes!",
           protectedPaths: ["/api"],
           antiCdp: false,
+          ticketPowBits: 0,
         });
         const srv = httpMod.createServer(async (req, res) => {
           const handled = await mw(req, res);

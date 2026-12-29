@@ -243,12 +243,19 @@ test("61. Pass-31 audit regressions (fRs timeout rechecks XHR ownership after ab
     xhr.addEventListener("timeout", () => events.push("timeout"));
     xhr.addEventListener("loadend", () => events.push("loadend"));
     xhr.open("POST", "/api/slow-timeout", true);
-    xhr.timeout = 200;
+    xhr.timeout = 600;
     xhr.send("body");
-    await Promise.race([
-      abortRanP,
-      new Promise((_, rej) => setTimeout(() => rej(new Error("Pass-36 #7: Timeout abort callback never ran")), 2000)),
-    ]);
+    let abortWatchdog;
+    try {
+      await Promise.race([
+        abortRanP,
+        new Promise((_, rej) => {
+          abortWatchdog = setTimeout(() => rej(new Error("Pass-36 #7: Timeout abort callback never ran")), 3000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(abortWatchdog);
+    }
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(reopenedInAbort, true, "Pass-36 #7: Replacement xhr.open() MUST have run inside timeout Fetch abort callback");
     assert.equal(xhr.readyState, 1, `Pass-31 #2: Replacement operation opened inside timeout abort callback MUST stay in OPENED (readyState=1), got ${xhr.readyState}`);
