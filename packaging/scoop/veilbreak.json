@@ -1,20 +1,20 @@
 {
-  "version": "2.3.0",
-  "description": "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate",
+  "version": "2.6.2",
+  "description": "Silent anti-bot gate for Node.js that blocks AI reverse-engineering agents, headless scrapers, and stealth browsers without CAPTCHAs.",
   "homepage": "https://github.com/HusX99/veilbreak",
   "license": "Apache-2.0",
   "depends": "nodejs-lts",
   "url": [
-    "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-cli.cjs",
-    "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-gate.js",
-    "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-gate.balanced.js",
-    "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/SRI.txt"
+    "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/veilbreak-cli.cjs",
+    "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/veilbreak-gate.js",
+    "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/veilbreak-gate.balanced.js",
+    "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/SRI.txt"
   ],
   "hash": [
-    "5506416d847df9f54bd90c6096fbcfe14adfa1019583d8e13b5c377b5bda2a11",
-    "a0a5f41691dcfef2d449713779dc8371f033b31ffa2908ed443d1acbe24ea507",
-    "6e60be90fba9c058d1424d8b581a3a3e4d8d3aca77712fae7cf24f22c6ab4fe2",
-    "973002fd2d8a706eab872ae0f05d72c3faf97c13910fcb5e1f4bf1e79193bd49"
+    "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS",
+    "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS",
+    "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS",
+    "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS"
   ],
   "pre_install": [
     "Set-Content -Path \"$dir\\veilbreak.cmd\" -Value '@echo off', 'node \"%~dp0veilbreak-cli.cjs\" %*' -Encoding ASCII"

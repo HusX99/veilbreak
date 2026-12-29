@@ -19,6 +19,7 @@ jobs:
   trivy-fs:
     name: Trivy Filesystem Scan & HIGH/CRITICAL CVE Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write
@@ -80,7 +81,7 @@ jobs:
                   tags.find((t) => blockedSevs.has(t)) ||
                   (blockedSevs.has(sevLabel) ? sevLabel : "") ||
                   (msgMatch ? msgMatch[1].toUpperCase() : "") ||
-                  (res && res.level === "error" ? "ERROR" : "");
+                  (String(res?.level || rules.get(rid)?.defaultConfiguration?.level || "").toLowerCase() === "error" ? "ERROR" : "");
                 if (matchedSev) {
                   const score = resProps["security-severity"] ?? ruleProps["security-severity"] ?? "n/a";
                   const firstLine = (msg.split(/\r?\n/)[0] || "(no message)").trim();
@@ -99,6 +100,7 @@ jobs:
   gitleaks:
     name: Gitleaks Secret Scan (v8.30.1)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,22 +124,23 @@ jobs:
           tar -xzf "$GITLEAKS_DIR/gitleaks_8.30.1_linux_x64.tar.gz" -C "$GITLEAKS_DIR" gitleaks
           GL="$GITLEAKS_DIR/gitleaks"
           "$GL" version
-          "$GL" dir . --no-banner --redact
+          "$GL" dir . --config .github/gitleaks.toml --no-banner --redact
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ] && [ -n "$PR_HEAD" ] \
              && git cat-file -e "${PR_BASE}^{commit}" 2>/dev/null \
              && git cat-file -e "${PR_HEAD}^{commit}" 2>/dev/null; then
-            "$GL" git . --log-opts="--diff-merges=separate ${PR_BASE}..${PR_HEAD}" --no-banner --redact
+            "$GL" git . --config .github/gitleaks.toml --log-opts="--diff-merges=separate ${PR_BASE}..${PR_HEAD}" --no-banner --redact
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] \
                && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
                && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
-            "$GL" git . --log-opts="--diff-merges=separate ${PUSH_BEFORE}..${HEAD_SHA}" --no-banner --redact
+            "$GL" git . --config .github/gitleaks.toml --log-opts="--diff-merges=separate ${PUSH_BEFORE}..${HEAD_SHA}" --no-banner --redact
           else
-            "$GL" git . --log-opts="--full-history --all --diff-filter=tuxdb --diff-merges=separate" --no-banner --redact
+            "$GL" git . --config .github/gitleaks.toml --log-opts="--full-history --all --diff-filter=tuxdb --diff-merges=separate" --no-banner --redact
           fi
 
   node-supply-chain:
     name: Node.js Supply Chain & Tarball Hygiene
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -194,6 +197,7 @@ jobs:
   rust-supply-chain:
     name: Rust MCP Supply Chain (cargo-deny)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

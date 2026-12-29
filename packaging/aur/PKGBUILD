@@ -1,11 +1,10 @@
 # Maintainer: HusX <95679389+HusX99@users.noreply.github.com>
-# Arch Linux AUR binary package template for upcoming Apache-2.0 releases.
+# Arch Linux AUR binary package template (Apache-2.0).
 # release.yml populates pkgver and sha256sums from the release's SHA256SUMS.txt on tag publish.
-# Note: v2.3.0 was tagged prior to the Apache-2.0 license switch; publish from the next tagged release.
 pkgname=veilbreak-bin
-pkgver=2.3.0
+pkgver=2.6.2
 pkgrel=1
-pkgdesc="Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate"
+pkgdesc="Silent anti-bot gate for Node.js that blocks AI reverse-engineering agents, headless scrapers, and stealth browsers without CAPTCHAs."
 arch=('any')
 url="https://github.com/HusX99/veilbreak"
 license=('Apache-2.0')
@@ -29,14 +28,14 @@ noextract=(
   "LICENSE-${pkgver}"
   "README-${pkgver}.md"
 )
-# Verified against https://github.com/HusX99/veilbreak/releases/download/v2.3.0/SHA256SUMS.txt
+# Populated from https://github.com/HusX99/veilbreak/releases/download/v${pkgver}/SHA256SUMS.txt
 sha256sums=(
-  '5506416d847df9f54bd90c6096fbcfe14adfa1019583d8e13b5c377b5bda2a11'
-  'a0a5f41691dcfef2d449713779dc8371f033b31ffa2908ed443d1acbe24ea507'
-  '6e60be90fba9c058d1424d8b581a3a3e4d8d3aca77712fae7cf24f22c6ab4fe2'
-  '973002fd2d8a706eab872ae0f05d72c3faf97c13910fcb5e1f4bf1e79193bd49'
-  '868b19bb78b96ec4f9eb334659573ed41ae022350b02721c327c959e78c8dab7'
-  '19cf47334d1e32d1b24adb8f7b94601c7c1ee25c2433815bef2b0a7cb9baae95'
+  'REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS'
+  'REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS'
+  'REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS'
+  'REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS'
+  'REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS'
+  'REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS'
 )
 
 package() {

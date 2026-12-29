@@ -1,6 +1,6 @@
 {
   "name": "veilbreak",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "description": "Silent anti-bot gate for Node.js that blocks AI reverse-engineering agents, headless scrapers, and stealth browsers without CAPTCHAs.",
   "main": "src/index.js",
   "types": "src/index.d.ts",
@@ -58,21 +58,20 @@
     "coverage": "node -e \"const [M,m]=process.versions.node.split('.').map(Number);if(M<22||(M===22&&m<8)){console.error('npm run coverage requires Node.js >=22.8.0 (found '+process.version+')');process.exit(1)}\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-lines=88 test/presets-and-core.test.js test/probes.test.js test/middleware.test.js test/rate-limit.test.js test/nl-and-cli.test.js test/browser-sdk.test.js test/browser-sdk-replay.test.js test/browser-sdk-trusted-types.test.js test/browser-sdk-handoff.test.js test/fuzz-invariants.test.js test/ci-contracts.test.js test/upstream-handoff.test.js",
     "demo": "node bin/veilbreak.js demo",
     "bench": "node benchmarks/run_live_benchmark.js",
-    "build:release": "node scripts/build-release.js"
+    "build:release": "node packaging/build-release.js"
   },
   "engines": {
     "node": ">=20.0.0"
   },
   "keywords": [
-    "anti-detect",
-    "stealth-browser",
+    "anti-bot",
     "bot-detection",
-    "browser-integrity",
-    "web-components",
-    "browser-fingerprinting",
+    "captcha-alternative",
+    "browser-security",
     "security",
     "anti-scraping",
     "anti-reverse-engineering",
+    "reverse-proxy",
     "middleware",
     "zero-dependency"
   ],

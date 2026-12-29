@@ -34,7 +34,7 @@ reviews:
       instructions: "Verify version and SHA-256 parity with package.json and release SHA256SUMS.txt across Homebrew formula, Scoop manifest, and Arch AUR PKGBUILD; ensure Node.js >= 20 runtime constraints and clean installed file permissions."
     - path: "Dockerfile"
       instructions: "Verify multi-stage node:22-alpine build (npm run build:release) into a minimal non-root USER node runtime with /usr/local/bin/veilbreak, readable /usr/share/veilbreak assets and LICENSE, OCI labels, unused package managers stripped, and zero CRITICAL CVEs."
-    - path: "renovate.json"
+    - path: ".github/renovate.json"
       instructions: "Verify valid Renovate schema, osvVulnerabilityAlerts enabled, weekly Monday schedule, and grouped PR rules for npm, GitHub Actions, and Docker base image (node)."
   tools:
     actionlint:

@@ -17,6 +17,7 @@ jobs:
   test:
     name: Linux Node ${{ matrix.node }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -260,6 +261,7 @@ jobs:
   windows-check:
     name: Windows (windows-2025, Node 22)
     runs-on: windows-2025
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -297,6 +299,7 @@ jobs:
             }
             console.log("Windows SHA256SUMS verified:", lines.length, "files");
           '
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item -Recurse -Force dist
 
       - name: Cache npm downloads for pinned TypeScript checks (Windows)
@@ -320,6 +323,7 @@ jobs:
   macos-check:
     name: macOS (macos-15, Node 22)
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -376,18 +380,20 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Cache Playwright Chromium headless-shell binary
+      - name: Cache Playwright Chromium headless-shell binary & npm downloads
         id: pw_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ms-playwright
-          key: veilbreak-pw-chromium-shell-${{ runner.os }}-1.66.1
+          path: |
+            ~/.cache/ms-playwright
+            ~/.npm
+          key: veilbreak-pw-chromium-shell-${{ runner.os }}-1.66.1-v2
 
       - name: Install Playwright outside repo ($RUNNER_TEMP/pw)
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/pw"
-          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --no-package-lock --ignore-scripts playwright@1.66.1
+          npm install --prefix "$RUNNER_TEMP/pw" --prefer-offline --no-audit --no-fund --no-package-lock --ignore-scripts playwright@1.66.1
 
       - name: Install Chromium headless-shell binary on cache miss
         if: steps.pw_cache.outputs.cache-hit != 'true'
@@ -414,6 +420,9 @@ jobs:
     name: Rust MCP Server (Linux, fmt/clippy/E2E/JS-parity)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -434,11 +443,11 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Format, clippy, E2E red-team suite, release build, and live JS parity
+      - name: Format, clippy, E2E red-team suite, build, and live JS parity
         run: |
           set -euo pipefail
           cargo fmt --manifest-path mcp/Cargo.toml --check
           cargo clippy --manifest-path mcp/Cargo.toml --locked --all-targets -- -D warnings
           cargo test --manifest-path mcp/Cargo.toml --locked
-          cargo build --manifest-path mcp/Cargo.toml --locked --release
-          node mcp/tests/js-parity.mjs
+          cargo build --manifest-path mcp/Cargo.toml --locked
+          VEILBREAK_MCP_BIN=mcp/target/debug/veilbreak-mcp node mcp/tests/js-parity.mjs

@@ -3,6 +3,13 @@
 All notable changes to **VeilBreak** are documented in this file.
 This project adheres to strict `MAJOR.MINOR.PATCH` Semantic Versioning and is licensed under the **Apache License 2.0**.
 
+## [2.6.2] - 2026-12-28
+
+### Changed
+- **CI Pipeline Speed Optimization:** Added fast non-LTO CI release profile (`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_RELEASE_LTO=off`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`) for `rust-mcp` CI checks and explicit `timeout-minutes` across CI/Security workflows.
+- **Repository Root Cleanup:** Consolidated GitHub/tooling metadata (`SECURITY.md`, `renovate.json`, `.gitleaks.toml`) into `.github/`, moved `scripts/build-release.js` into `packaging/build-release.js`, removed unused badge assets (`assets/badges/{engines,invariants}.svg`), synced `packaging/{homebrew,scoop,aur}` templates, and pruned obsolete `.dockerignore` entries.
+- **Modular Agent Skills & Metadata Alignment:** Shipped 3 self-contained `agentskills.io` skills (`veilbreak`, `veilbreak-protect`, `veilbreak-mcp-triage`), aligned `package.json` keywords with VeilBreak's non-fingerprinting consistency checks, and updated sibling links to `HusX99/VibeSlayer`.
+
 ## [2.6.1] - 2026-12-27
 
 ### Fixed

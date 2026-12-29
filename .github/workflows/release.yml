@@ -17,6 +17,7 @@ jobs:
   test:
     name: Verify Suite & Strict TypeScript
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,7 +89,14 @@ jobs:
           workspaces: |
             mcp -> target
 
-      - name: Verify Rust MCP server release build & live JS parity
+      - name: Verify Rust MCP server build & live JS parity
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_STRIP: "none"
         run: |
           set -euo pipefail
           cargo test --manifest-path mcp/Cargo.toml --locked --release
@@ -98,6 +106,7 @@ jobs:
   build:
     name: Build Standalone Bundles, npm Tarball & CycloneDX SBOM
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,6 +199,7 @@ jobs:
     needs: [release]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -348,6 +358,7 @@ jobs:
     needs: [test, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
@@ -403,6 +414,7 @@ jobs:
     needs: [build, release]
     if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -554,6 +566,7 @@ jobs:
     needs: [build, release]
     if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -726,6 +739,7 @@ jobs:
     needs: [build, release]
     if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && vars.NPM_TRUSTED_PUBLISH == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       id-token: write
       contents: read

@@ -183,7 +183,7 @@ npx skills add "HusX99/veilbreak"
 - [Beginner's Guide](docs/getting-started-beginners.md) — Plain-English commands, CLI reference, Express middleware, `<veil-break>`, and production rollout checklist
 - [Browser Checks & Threat Model](docs/invariants-and-threat-model.md) — All 20 checks, scoring weights, ban presets, `X-VeilBreak-Verified` handoff, full benchmarks, and limits
 - [Packaging & Distribution](docs/PACKAGING.md) — Docker, Homebrew, Scoop, AUR, release signature verification, and optional MCP server
-- [Security Policy](https://github.com/HusX99/veilbreak/blob/main/SECURITY.md) — Architecture boundaries, known limits, and vulnerability reporting
+- [Security Policy](https://github.com/HusX99/veilbreak/blob/main/.github/SECURITY.md) — Architecture boundaries, known limits, and vulnerability reporting
 - [Benchmark Data](benchmarks/results.json) — Raw archived 19-browser suite results
 
 </details>

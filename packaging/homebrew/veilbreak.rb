@@ -1,28 +1,28 @@
 # Homebrew Tap formula template for HusX99/homebrew-tap (macOS & Linux)
-# Deterministic asset checksums match https://github.com/HusX99/veilbreak/releases/download/v2.3.0/SHA256SUMS.txt
+# Deterministic asset checksums match https://github.com/HusX99/veilbreak/releases/download/v2.6.2/SHA256SUMS.txt
 class Veilbreak < Formula
-  desc "Zero-dependency anti-stealth, Firecrawl/AI-crawler & multi-engine browser integrity gate"
+  desc "Silent anti-bot gate for Node.js that blocks AI reverse-engineering agents, headless scrapers, and stealth browsers without CAPTCHAs."
   homepage "https://github.com/HusX99/veilbreak"
-  url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-cli.cjs"
-  version "2.3.0"
-  sha256 "5506416d847df9f54bd90c6096fbcfe14adfa1019583d8e13b5c377b5bda2a11"
+  url "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/veilbreak-cli.cjs"
+  version "2.6.2"
+  sha256 "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS"
   license "Apache-2.0"
 
   depends_on "node"
 
   resource "gate_strict" do
-    url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-gate.js"
-    sha256 "a0a5f41691dcfef2d449713779dc8371f033b31ffa2908ed443d1acbe24ea507"
+    url "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/veilbreak-gate.js"
+    sha256 "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS"
   end
 
   resource "gate_balanced" do
-    url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/veilbreak-gate.balanced.js"
-    sha256 "6e60be90fba9c058d1424d8b581a3a3e4d8d3aca77712fae7cf24f22c6ab4fe2"
+    url "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/veilbreak-gate.balanced.js"
+    sha256 "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS"
   end
 
   resource "sri" do
-    url "https://github.com/HusX99/veilbreak/releases/download/v2.3.0/SRI.txt"
-    sha256 "973002fd2d8a706eab872ae0f05d72c3faf97c13910fcb5e1f4bf1e79193bd49"
+    url "https://github.com/HusX99/veilbreak/releases/download/v2.6.2/SRI.txt"
+    sha256 "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS"
   end
 
   def install

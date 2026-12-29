@@ -264,10 +264,10 @@ test("release.yml gates publish-oci on release, keeps ignore-unfixed:false on bo
 });
 
 test("Redundant CI & native-Linux distro configs are absent while active release channels stay intact", () => {
-  for (const removed of [".circleci", ".circleci/config.yml", "packaging/nfpm.yaml", "flake.nix"]) {
+  for (const removed of [".circleci", ".circleci/config.yml", "packaging/nfpm.yaml", "flake.nix", "SECURITY.md", "renovate.json", ".gitleaks.toml", "scripts"]) {
     assert.equal(fs.existsSync(path.join(ROOT, removed)), false, `${removed} must remain removed`);
   }
-  for (const kept of ["packaging/homebrew/veilbreak.rb", "packaging/scoop/veilbreak.json", "packaging/aur/PKGBUILD"]) {
+  for (const kept of [".github/SECURITY.md", ".github/renovate.json", ".github/gitleaks.toml", "packaging/build-release.js", "packaging/homebrew/veilbreak.rb", "packaging/scoop/veilbreak.json", "packaging/aur/PKGBUILD"]) {
     assert.equal(fs.existsSync(path.join(ROOT, kept)), true, `${kept} must stay intact`);
   }
 
@@ -316,8 +316,8 @@ test("Manifests, Dockerfile, badge, runtime fallbacks, and CHANGELOG stay in 100
   assert.ok(read("CHANGELOG.md").includes(`## [${ver}] - `), "CHANGELOG.md missing version section");
   const escapedVer = ver.replace(/\./g, "\\.");
   const secVerRe = new RegExp(`\\(\`v${escapedVer}\`\\)`);
-  assert.match(read("SECURITY.md"), secVerRe, "SECURITY.md version drift");
-  assert.doesNotMatch(`(\`v${ver}0\`)`, secVerRe, "SECURITY.md version matcher must reject prefix-only matches");
+  assert.match(read(".github/SECURITY.md"), secVerRe, ".github/SECURITY.md version drift");
+  assert.doesNotMatch(`(\`v${ver}0\`)`, secVerRe, ".github/SECURITY.md version matcher must reject prefix-only matches");
   const pkgDoc = read("docs/PACKAGING.md");
   const pkgVerMatches = [...pkgDoc.matchAll(/^VER="([0-9]+\.[0-9]+\.[0-9]+)"$/gm)];
   assert.ok(pkgVerMatches.length >= 2, "docs/PACKAGING.md must pin VER in all download/attestation snippets");
@@ -329,6 +329,10 @@ test("Manifests, Dockerfile, badge, runtime fallbacks, and CHANGELOG stay in 100
   }
   assert.ok(read("mcp/Cargo.toml").includes(`version = "${ver}"`), "mcp/Cargo.toml version drift");
   assert.ok(read("mcp/Cargo.lock").includes(`version = "${ver}"`), "mcp/Cargo.lock version drift");
+  assert.ok(read("packaging/homebrew/veilbreak.rb").includes(`version "${ver}"`), "packaging/homebrew/veilbreak.rb version drift");
+  const scoopPkg = JSON.parse(read("packaging/scoop/veilbreak.json"));
+  assert.equal(scoopPkg.version, ver, "packaging/scoop/veilbreak.json version drift");
+  assert.ok(read("packaging/aur/PKGBUILD").includes(`pkgver=${ver}`), "packaging/aur/PKGBUILD version drift");
 });
 
 test("Agent Skills conform to agentskills.io, stay modular, match live CLI/MCP contracts, and README exposes one-command install", () => {
@@ -597,7 +601,14 @@ test("security.yml enforces single-pass Trivy HIGH,CRITICAL SARIF gate and zero-
   assert.match(trivyJob, /new Set\(\["HIGH",\s*"CRITICAL"\]\)/, "Trivy SARIF gate must enforce both HIGH and CRITICAL");
   assert.match(trivyJob, /Severity:\[ \\t\]\*\(HIGH\|CRITICAL\)\\b/i, "Trivy SARIF gate must match HIGH and CRITICAL message severities");
   assert.match(trivyJob, /!Array\.isArray\(sarif\.runs\) \|\| sarif\.runs\.length === 0/, "Trivy SARIF gate must fail closed on empty runs");
-  assert.match(trivyJob, /res\.level === "error"/, "Trivy SARIF gate must include res.level === \"error\" fallback");
+  assert.match(trivyJob, /String\(res\?\.level \|\| rules\.get\(rid\)\?\.defaultConfiguration\?\.level \|\| ""\)\.toLowerCase\(\) === "error"/, "Trivy SARIF gate must reject error-level findings via res.level or rule defaultConfiguration.level");
+
+  const gitleaksJob = extractJob(sec, "gitleaks");
+  const glCalls = [...gitleaksJob.matchAll(/"\$GL"\s+(?:dir|git)\b[^\n]*/g)].map((m) => m[0]);
+  assert.equal(glCalls.length, 4, "security.yml gitleaks must run 1 dir + 3 git branches");
+  for (const call of glCalls) {
+    assert.ok(call.includes("--config .github/gitleaks.toml"), `gitleaks command missing --config .github/gitleaks.toml: ${call}`);
+  }
 
   const supplyJob = extractJob(sec, "node-supply-chain");
   for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {

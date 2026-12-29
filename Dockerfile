@@ -7,13 +7,13 @@ WORKDIR /build
 COPY package.json ./
 COPY src ./src
 COPY bin ./bin
-COPY scripts/build-release.js ./scripts/build-release.js
+COPY packaging/build-release.js ./packaging/build-release.js
 
 RUN npm run build:release
 
 FROM node:22-alpine AS runtime
 
-ARG VERSION="2.6.1"
+ARG VERSION="2.6.2"
 ARG REVISION=""
 ARG CREATED=""
 

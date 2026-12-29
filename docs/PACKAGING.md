@@ -41,7 +41,7 @@ Inside the container, standalone browser gate assets and license files live at:
 Download the single-file CLI directly on any OS with Node.js 20+ (verify signatures and checksums in [Verifying Release Integrity](#verifying-release-integrity-cosign-slsa--sbom)):
 
 ```bash
-VER="2.6.1"
+VER="2.6.2"
 curl -fsSLO "https://github.com/HusX99/veilbreak/releases/download/v${VER}/veilbreak-cli.cjs"
 chmod +x "./veilbreak-cli.cjs"
 ./veilbreak-cli.cjs --help
@@ -87,7 +87,7 @@ cd "veilbreak-bin" && makepkg -si
 Every tagged release includes `SHA256SUMS.txt`, a keyless Sigstore Cosign bundle (`SHA256SUMS.txt.sigstore.json`), a CycloneDX SBOM (`veilbreak-sbom.cdx.json`), and GitHub SLSA build provenance attestations:
 
 ```bash
-VER="2.6.1"
+VER="2.6.2"
 BASE="https://github.com/HusX99/veilbreak/releases/download/v${VER}"
 curl -fsSLO "${BASE}/SHA256SUMS.txt"
 curl -fsSLO "${BASE}/SHA256SUMS.txt.sigstore.json"

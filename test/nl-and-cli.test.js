@@ -663,7 +663,7 @@ test("76. v2.2.0 Hardening, SDK/Playground 15-Invariant Sync, Full .d.ts Parity,
     new Function(writtenBuf.toString("utf8"));
 
     // Build standalone release bundle into isolated temp dir via VEILBREAK_RELEASE_OUT_DIR (never touching <repo>/dist!)
-    cpMod.execFileSync(process.execPath, [pathMod.resolve(__dirname, "..", "scripts", "build-release.js")], {
+    cpMod.execFileSync(process.execPath, [pathMod.resolve(__dirname, "..", "packaging", "build-release.js")], {
       encoding: "utf8",
       env: { ...process.env, VEILBREAK_RELEASE_OUT_DIR: relOutDir },
     });
